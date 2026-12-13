@@ -6,6 +6,7 @@ import '../services/storage_service.dart';
 import 'login_screen.dart';
 import 'user_profile_screen.dart';
 import 'admin_representatives_screen.dart';
+import 'bot_chat_screen.dart';
 
 class AdminDashboardScreen extends StatefulWidget {
   const AdminDashboardScreen({super.key});
@@ -154,8 +155,37 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                                   ),
                         ),
                       ),
+                      // Management assistant (the server allows it only for users on its list)
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          child:
+                              _buildAdminCard(
+                                    title: 'المساعد',
+                                    icon: Icons.auto_awesome_rounded,
+                                    color: const Color(0xFFE21C34),
+                                    lightColor: const Color(0xFFFF4757),
+                                    onTap: () {
+                                      Navigator.push(
+                                        context,
+                                        MaterialPageRoute(
+                                          builder: (context) =>
+                                              const BotChatScreen(),
+                                        ),
+                                      );
+                                    },
+                                  )
+                                  .animate()
+                                  .fadeIn(delay: 380.ms)
+                                  .scale(
+                                    begin: const Offset(0.85, 0.85),
+                                    end: const Offset(1, 1),
+                                    delay: 380.ms,
+                                    curve: Curves.easeOutBack,
+                                  ),
+                        ),
+                      ),
                       // Empty flex items to maintain the same size/aspect ratio as home screen
-                      Expanded(child: Container()),
                       Expanded(child: Container()),
                       Expanded(child: Container()),
                     ],

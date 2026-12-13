@@ -1,29 +1,31 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
-import 'package:flutter_animate/flutter_animate.dart';
 import 'package:google_fonts/google_fonts.dart';
-import '../utils/app_colors.dart';
+import 'package:flutter_animate/flutter_animate.dart';
+import '../utils/auth_theme.dart';
 import 'reports_screen.dart';
 import '../services/storage_service.dart';
 import '../services/api_service.dart';
+import '../services/cart_sync_service.dart';
 import 'user_profile_screen.dart';
 import 'notifications_screen.dart';
 import 'orders_screen.dart';
 import 'statement_screen.dart';
 import 'invoices_screen.dart';
-import 'package:intl/intl.dart' as intl;
-import 'order_view_screen.dart';
-import 'report_details_screen.dart';
-import 'ad_details_screen.dart';
+import 'group_items_screen.dart';
+import '../services/ad_router.dart';
+import '../widgets/net_logo.dart';
+import 'loyalty_points_screen.dart';
 import '../utils/user_session.dart';
 
 class _QuickAction {
   final String title;
   final IconData icon;
-  final Color color;
-  final Color lightColor;
-  _QuickAction(this.title, this.icon, this.color, this.lightColor);
+  _QuickAction(this.title, this.icon);
 }
 
+/// Customer home: header, ads banner, location hint, services, "what's new", floating nav.
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -36,10 +38,7 @@ class _HomeScreenState extends State<HomeScreen> {
   String? _locationLink;
   int _selectedNavIndex = 0;
   final ApiService _apiService = ApiService();
-  List<dynamic> _recentNotifications = [];
-  bool _notificationsLoading = true;
-
-
+  bool _hasUnreadNotifications = false;
 
   // Advertisements
   List<Map<String, dynamic>> _ads = [];
@@ -47,29 +46,49 @@ class _HomeScreenState extends State<HomeScreen> {
   List<Map<String, dynamic>> _cardAds = [];
   bool _cardAdsLoading = true;
 
+  // Groups (brands) that have items in the customer's price lists
+  List<Map<String, dynamic>> _groups = [];
+  bool _groupsLoading = true;
+
+  // Banner carousel
+  final PageController _bannerController = PageController();
+  int _bannerIndex = 0;
+  Timer? _bannerTimer;
+
   late List<_QuickAction> _quickActions;
 
   @override
   void initState() {
     super.initState();
+    // Restore the customer's saved cart and keep it saved on the server
+    CartSyncService.instance.start();
     _initQuickActions();
     _loadUserData();
-    _loadRecentNotifications();
+    _loadNotificationsState();
     _loadAds();
     _loadCardAds();
+    _loadGroups();
+  }
+
+  @override
+  void dispose() {
+    _bannerTimer?.cancel();
+    _bannerController.dispose();
+    super.dispose();
   }
 
   void _initQuickActions() {
     _quickActions = [
-      _QuickAction('الكشوفات', Icons.description_outlined, const Color(0xFF6C5CE7), const Color(0xFFA29BFE)),
-      _QuickAction('الطلبات', Icons.shopping_bag_outlined, const Color(0xFF0984E3), const Color(0xFF74B9FF)),
+      _QuickAction('الكشوفات', Icons.description_outlined),
+      _QuickAction('الطلبات', Icons.shopping_bag_outlined),
     ];
     if (UserSession.instance.canViewPrices) {
       _quickActions.addAll([
-        _QuickAction('كشف الحساب', Icons.account_balance_outlined, const Color(0xFFE17055), const Color(0xFFFAB1A0)),
-        _QuickAction('الفواتير', Icons.receipt_long_outlined, const Color(0xFF00B894), const Color(0xFF55EFC4)),
+        _QuickAction('كشف الحساب', Icons.account_balance_outlined),
+        _QuickAction('الفواتير', Icons.receipt_long_outlined),
       ]);
     }
+    _quickActions.add(_QuickAction('نقاطي', Icons.stars_rounded));
   }
 
   Future<void> _loadUserData() async {
@@ -86,20 +105,35 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  Future<void> _loadRecentNotifications() async {
+  /// Only used to show the red dot on the bell.
+  Future<void> _loadNotificationsState() async {
     final response = await _apiService.getMyNotifications();
-    if (mounted) {
+    if (mounted && response['success'] == true) {
+      final all = response['data'] as List<dynamic>? ?? [];
       setState(() {
-        _notificationsLoading = false;
-        if (response['success']) {
-          final allNotifications = response['data'] as List<dynamic>;
-          _recentNotifications = allNotifications.take(3).toList();
-        }
+        _hasUnreadNotifications = all.any((n) => ((n as Map)['isRead'] ?? n['IS_READ'] ?? 0) != 1);
       });
     }
   }
 
-
+  /// Pull-to-refresh: reloads everything on the home screen and drops cached ad images
+  /// so a replaced image (same ad, new picture) shows up immediately.
+  Future<void> _refreshAll() async {
+    PaintingBinding.instance.imageCache.clear();
+    PaintingBinding.instance.imageCache.clearLiveImages();
+    setState(() {
+      _adsLoading = true;
+      _cardAdsLoading = true;
+      _groupsLoading = true;
+    });
+    await Future.wait([
+      _loadUserData(),
+      _loadAds(),
+      _loadCardAds(),
+      _loadGroups(),
+      _loadNotificationsState(),
+    ]);
+  }
 
   Future<void> _loadAds() async {
     final result = await _apiService.getAds(adType: 'FULL');
@@ -108,10 +142,11 @@ class _HomeScreenState extends State<HomeScreen> {
         _adsLoading = false;
         if (result['success']) {
           final all = List<Map<String, dynamic>>.from(result['data']);
-          // آخر 3 إعلانات بس
+          // last 3 ads only
           _ads = all.length > 3 ? all.sublist(all.length - 3) : all;
         }
       });
+      _startBannerAutoPlay();
     }
   }
 
@@ -127,9 +162,34 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  Future<void> _loadGroups() async {
+    final result = await _apiService.getStockGroups();
+    if (!mounted) return;
+    setState(() {
+      _groupsLoading = false;
+      if (result['success'] == true) {
+        _groups = List<Map<String, dynamic>>.from(
+                (result['data'] as List? ?? []).map((e) => Map<String, dynamic>.from(e as Map)))
+            // only groups with items in the customer's lists (older servers send no count: keep them)
+            .where((g) => g['itemsCount'] == null || (int.tryParse('${g['itemsCount']}') ?? 0) > 0)
+            .toList();
+      }
+    });
+  }
+
+  void _startBannerAutoPlay() {
+    _bannerTimer?.cancel();
+    if (_ads.length < 2) return;
+    _bannerTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (!mounted || !_bannerController.hasClients) return;
+      final next = (_bannerIndex + 1) % _ads.length;
+      _bannerController.animateToPage(next, duration: 500.ms, curve: Curves.easeOutCubic);
+    });
+  }
+
   void _navigateToAction(int index) {
     if (index >= _quickActions.length) return;
-    String title = _quickActions[index].title;
+    final String title = _quickActions[index].title;
     Widget screen;
     if (title == 'الكشوفات') {
       screen = const ReportsScreen();
@@ -139,211 +199,60 @@ class _HomeScreenState extends State<HomeScreen> {
       screen = const StatementScreen();
     } else if (title == 'الفواتير') {
       screen = const InvoicesScreen();
+    } else if (title == 'نقاطي') {
+      screen = const LoyaltyPointsScreen();
     } else {
       return;
     }
     Navigator.push(context, MaterialPageRoute(builder: (c) => screen));
   }
 
-  void _handleNotificationClick(Map<String, dynamic> notification) {
-    String? screen = notification['screenName'] ?? notification['SCREEN_NAME'];
-    var refId = notification['referenceId'] ?? notification['REFERENCE_ID'];
-
-    if (screen == 'ORDER_VIEW' && refId != null) {
-      Navigator.push(context, MaterialPageRoute(
-        builder: (context) => OrderViewScreen(orderId: int.parse(refId.toString())),
-      ));
-    } else if (screen == 'REPORT_DETAILS' && refId != null) {
-      String listName = notification['refName'] ?? notification['REF_NAME'] ?? 'تفاصيل الكشف';
-      Navigator.push(context, MaterialPageRoute(
-        builder: (context) => ReportDetailsScreen(priceListId: int.parse(refId.toString()), priceListName: listName),
-      ));
-    } else if (screen == 'REPORTS') {
-      Navigator.push(context, MaterialPageRoute(builder: (context) => const ReportsScreen()));
-    } else if (screen == 'ORDERS_WORK') {
-      Navigator.push(context, MaterialPageRoute(builder: (context) => const OrdersScreen(initialIndex: 2)));
-    } else if (screen == 'ORDERS_WAIT') {
-      Navigator.push(context, MaterialPageRoute(builder: (context) => const OrdersScreen(initialIndex: 3)));
-    } else {
-      // Default: go to notifications screen
-      Navigator.push(context, MaterialPageRoute(builder: (context) => const NotificationsScreen()));
-    }
-  }
+  String get _greeting => DateTime.now().hour < 12 ? 'صباح الخير' : 'مساء الخير';
 
   @override
   Widget build(BuildContext context) {
+    final bool missingLocation = _locationLink == null || _locationLink!.isEmpty;
+
     return Scaffold(
-      backgroundColor: AppColors.background,
+      backgroundColor: BrandColors.background,
+      extendBody: true,
       body: SafeArea(
+        bottom: false,
         child: Directionality(
           textDirection: TextDirection.rtl,
-          child: CustomScrollView(
-            physics: const BouncingScrollPhysics(),
-            slivers: [
-              // Header
-              SliverToBoxAdapter(child: _buildHeader()),
-              
-              // Warning Message for missing location
-              if (_locationLink == null || _locationLink!.isEmpty)
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
-                    child: Container(
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        color: Colors.amber.shade50,
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: Colors.amber.shade300),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(Icons.warning_amber_rounded, color: Colors.amber.shade700, size: 28),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'تنبيه هام!',
-                                  style: GoogleFonts.cairo(fontWeight: FontWeight.bold, fontSize: 13, color: Colors.amber.shade900),
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  'يرجى استكمال معلومات موقعك لضمان الخدمة والتتبع بشكل صحيح.',
-                                  style: GoogleFonts.cairo(fontSize: 11, color: Colors.amber.shade800),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          ElevatedButton(
-                            onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (c) => const UserProfileScreen())),
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: Colors.amber.shade500,
-                              foregroundColor: Colors.white,
-                              elevation: 0,
-                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                              minimumSize: Size.zero,
-                            ),
-                            child: Text('تعديل', style: GoogleFonts.cairo(fontWeight: FontWeight.bold, fontSize: 12)),
-                          )
-                        ],
-                      ),
-                    ).animate().fadeIn(duration: 400.ms).slideY(begin: -0.1, end: 0),
-                  ),
-                ),
-                
-              // Quick Actions Title
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 24, 20, 14),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        'الخدمات',
-                        style: GoogleFonts.cairo(fontSize: 20, fontWeight: FontWeight.bold, color: AppColors.textDark),
-                      ),
-                    ],
-                  ).animate().fadeIn(delay: 200.ms),
-                ),
-              ),
-              // Quick Actions - 4 in a row
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Row(
-                    children: List.generate(_quickActions.length, (index) {
-                      return Expanded(
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 4),
-                          child: _buildQuickActionCard(index).animate().fadeIn(delay: (300 + index * 80).ms).scale(
-                            begin: const Offset(0.85, 0.85),
-                            end: const Offset(1, 1),
-                            delay: (300 + index * 80).ms,
-                            curve: Curves.easeOutBack,
-                          ),
-                        ),
-                      );
-                    }),
-                  ),
-                ),
-              ),
-
-
-              // ─── Ads Section ───────────────────────────────────────
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 28, 20, 12),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Row(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.all(7),
-                            decoration: BoxDecoration(
-                              gradient: AppColors.primaryGradient,
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: const Icon(Icons.campaign_rounded, color: Colors.white, size: 18),
-                          ),
-                          const SizedBox(width: 10),
-                          Text('الإعلانات', style: GoogleFonts.cairo(fontSize: 20, fontWeight: FontWeight.bold, color: AppColors.textDark)),
-                        ],
-                      ),
-                      if (_ads.isNotEmpty)
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-                          decoration: BoxDecoration(
-                            color: AppColors.primary.withOpacity(0.08),
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: Text('${_ads.length}', style: GoogleFonts.cairo(fontSize: 12, color: AppColors.primary, fontWeight: FontWeight.bold)),
-                        ),
-                    ],
-                  ).animate().fadeIn(delay: 700.ms),
-                ),
-              ),
-              SliverToBoxAdapter(
-                child: _buildAdsSection(),
-              ),
-              // ─── Product Cards (CARD Ads) ──────────────────────────
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 28, 20, 12),
-                  child: Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(7),
-                        decoration: BoxDecoration(
-                          gradient: const LinearGradient(colors: [Color(0xFF0984E3), Color(0xFF74B9FF)]),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: const Icon(Icons.auto_awesome_rounded, color: Colors.white, size: 18),
-                      ),
-                      const SizedBox(width: 10),
-                      Text('كل ما هو جديد', style: GoogleFonts.cairo(fontSize: 20, fontWeight: FontWeight.bold, color: AppColors.textDark)),
-                      const Spacer(),
-                      if (_cardAds.isNotEmpty)
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF0984E3).withOpacity(0.08),
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: Text('${_cardAds.length}', style: GoogleFonts.cairo(fontSize: 12, color: const Color(0xFF0984E3), fontWeight: FontWeight.bold)),
-                        ),
-                    ],
-                  ).animate().fadeIn(delay: 800.ms),
-                ),
-              ),
-              SliverToBoxAdapter(
-                child: _buildCardAdsSection(),
-              ),
-              const SliverToBoxAdapter(child: SizedBox(height: 20)),
-            ],
+          child: RefreshIndicator(
+            color: BrandColors.crimson,
+            onRefresh: _refreshAll,
+            child: ListView(
+              // Clamping (Android-style) so the pull-down always reaches the refresh indicator.
+              physics: const AlwaysScrollableScrollPhysics(parent: ClampingScrollPhysics()),
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 120),
+              children: [
+                _buildHeader(),
+                const SizedBox(height: 20),
+                _buildBanner(),
+                if (missingLocation) ...[
+                  const SizedBox(height: 20),
+                  _buildLocationHint(),
+                ],
+                const SizedBox(height: 24),
+                _sectionTitle('الخدمات'),
+                const SizedBox(height: 12),
+                _buildServices(),
+                if (_groupsLoading || _groups.isNotEmpty) ...[
+                  const SizedBox(height: 28),
+                  _sectionTitle('المجموعات'),
+                  const SizedBox(height: 12),
+                  _buildGroups(),
+                ],
+                if (_cardAdsLoading || _cardAds.isNotEmpty) ...[
+                  const SizedBox(height: 28),
+                  _sectionTitle('كل ما هو جديد'),
+                  const SizedBox(height: 12),
+                  _buildWhatsNew(),
+                ],
+              ],
+            ),
           ),
         ),
       ),
@@ -351,653 +260,474 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  // ─────────────── Header ───────────────
   Widget _buildHeader() {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
-      child: Row(
-        children: [
-          // Profile Avatar with gradient border
-          GestureDetector(
-            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (c) => const UserProfileScreen())),
-            child: Container(
-              padding: const EdgeInsets.all(3),
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: AppColors.primaryGradient,
-                boxShadow: [
-                  BoxShadow(color: AppColors.primary.withOpacity(0.25), blurRadius: 12, offset: const Offset(0, 4)),
-                ],
+    return Row(
+      children: [
+        const AuthLogoTile(size: 52),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(_greeting, style: TextStyle(fontSize: 12, color: BrandColors.ink60)),
+              Text(
+                _userName,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: BrandColors.ink, height: 1.3),
               ),
-              child: const CircleAvatar(
-                radius: 22,
-                backgroundColor: Colors.white,
-                child: CircleAvatar(radius: 20, backgroundImage: AssetImage('assets/images/avatar.jpg')),
+            ],
+          ),
+        ),
+        _whiteTile(
+          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (c) => const NotificationsScreen()))
+              .then((_) => _loadNotificationsState()),
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              const Icon(Icons.notifications_none_rounded, color: BrandColors.ink, size: 24),
+              if (_hasUnreadNotifications)
+                Positioned(
+                  top: 0,
+                  right: 1,
+                  child: Container(
+                    width: 9,
+                    height: 9,
+                    decoration: BoxDecoration(
+                      color: BrandColors.crimson,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.white, width: 2),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    ).animate().fadeIn(duration: 350.ms);
+  }
+
+  Widget _whiteTile({required Widget child, VoidCallback? onTap, double size = 44}) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: size,
+        height: size,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(14),
+          boxShadow: BrandColors.softShadow,
+        ),
+        child: child,
+      ),
+    );
+  }
+
+  Widget _sectionTitle(String title, {VoidCallback? onMore}) {
+    return Row(
+      children: [
+        Text(title, style: GoogleFonts.cairo(fontSize: 18, fontWeight: FontWeight.w800, color: BrandColors.ink)),
+        const Spacer(),
+        if (onMore != null)
+          GestureDetector(
+            onTap: onMore,
+            child: const Text('عرض الكل', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: BrandColors.crimson)),
+          ),
+      ],
+    );
+  }
+
+  // ─────────────── Ads banner (2:1, designed images) ───────────────
+  Widget _buildBanner() {
+    if (_adsLoading) {
+      return AspectRatio(
+        aspectRatio: 2,
+        child: Container(
+          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(24)),
+        ).animate(onPlay: (c) => c.repeat()).shimmer(duration: 1200.ms, color: BrandColors.crimson.withOpacity(0.06)),
+      );
+    }
+    if (_ads.isEmpty) return const SizedBox.shrink();
+
+    return Column(
+      children: [
+        AspectRatio(
+          aspectRatio: 2,
+          child: Container(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(24),
+              boxShadow: [
+                BoxShadow(color: BrandColors.crimsonDeep.withOpacity(0.12), blurRadius: 24, offset: const Offset(0, 8)),
+              ],
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(24),
+              child: PageView.builder(
+                controller: _bannerController,
+                itemCount: _ads.length,
+                onPageChanged: (i) => setState(() => _bannerIndex = i),
+                itemBuilder: (context, i) => _buildBannerSlide(_ads[i]),
               ),
             ),
           ),
-          const SizedBox(width: 14),
-          // Welcome Text - simplified
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'أهلا بعودتك 👋',
-                  style: GoogleFonts.cairo(color: AppColors.textLight, fontSize: 13, fontWeight: FontWeight.w500),
+        ),
+        if (_ads.length > 1) ...[
+          const SizedBox(height: 12),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: List.generate(_ads.length, (i) {
+              final bool on = i == _bannerIndex;
+              return AnimatedContainer(
+                duration: 250.ms,
+                margin: const EdgeInsets.symmetric(horizontal: 3),
+                width: on ? 20 : 6,
+                height: 6,
+                decoration: BoxDecoration(
+                  color: on ? BrandColors.crimson : BrandColors.ink40.withOpacity(0.25),
+                  borderRadius: BorderRadius.circular(6),
                 ),
+              );
+            }),
+          ),
+        ],
+      ],
+    ).animate().fadeIn(delay: 100.ms, duration: 400.ms);
+  }
+
+  Widget _buildBannerSlide(Map<String, dynamic> ad) {
+    final String imageUrl = (ad['imageUrl'] ?? '').toString().split(',').first.trim();
+    final String title = (ad['titleAr'] ?? ad['title'] ?? '').toString();
+    final String body = (ad['descriptionAr'] ?? ad['body'] ?? ad['description'] ?? '')
+        .toString()
+        .replaceAll(RegExp(r'[#*\[\]\(\)\r\n]'), ' ');
+
+    // Fallback when the ad has no designed image: crimson card with the text
+    final Widget textCard = Container(
+      decoration: const BoxDecoration(gradient: BrandColors.header),
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Text(title, maxLines: 2, overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Colors.white, height: 1.35)),
+          const SizedBox(height: 6),
+          Text(body, maxLines: 2, overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 12, color: Colors.white.withOpacity(0.8))),
+        ],
+      ),
+    );
+
+    return GestureDetector(
+      onTap: () => AdRouter.open(context, ad),
+      child: imageUrl.startsWith('http')
+          ? Image.network(webHtmlElementStrategy: WebHtmlElementStrategy.prefer, 
+              imageUrl,
+              fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) => textCard,
+              loadingBuilder: (context, child, progress) =>
+                  progress == null ? child : Container(color: BrandColors.crimsonDeep),
+            )
+          : textCard,
+    );
+  }
+
+  // ─────────────── Location hint ───────────────
+  Widget _buildLocationHint() {
+    const Color warn = Color(0xFF9A6408);
+    return GestureDetector(
+      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (c) => const UserProfileScreen()))
+          .then((_) => _loadUserData()),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        decoration: BoxDecoration(color: const Color(0xFFFBF1DE), borderRadius: BorderRadius.circular(16)),
+        child: Row(
+          children: [
+            const Icon(Icons.location_on_outlined, color: warn, size: 22),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text.rich(
+                TextSpan(
+                  children: [
+                    const TextSpan(text: 'أكمل عنوانك', style: TextStyle(fontWeight: FontWeight.w800, color: warn)),
+                    TextSpan(text: ' لنوصل طلباتك بدقة', style: TextStyle(color: BrandColors.ink80)),
+                  ],
+                ),
+                style: const TextStyle(fontSize: 12.5),
+              ),
+            ),
+            const Text('إكمال', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: warn)),
+          ],
+        ),
+      ),
+    ).animate().fadeIn(delay: 150.ms, duration: 400.ms);
+  }
+
+  // ─────────────── Services: small, all in one row ───────────────
+  Widget _buildServices() {
+    return Row(
+      children: List.generate(_quickActions.length, (i) {
+        final action = _quickActions[i];
+        return Expanded(
+          child: GestureDetector(
+            onTap: () => _navigateToAction(i),
+            behavior: HitTestBehavior.opaque,
+            child: Column(
+              children: [
+                Container(
+                  width: 56,
+                  height: 56,
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(18),
+                    boxShadow: BrandColors.softShadow,
+                  ),
+                  child: Icon(action.icon, color: BrandColors.crimson, size: 26),
+                ),
+                const SizedBox(height: 8),
                 Text(
-                  _userName,
-                  style: GoogleFonts.cairo(color: AppColors.textDark, fontSize: 19, fontWeight: FontWeight.bold, height: 1.2),
+                  action.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.cairo(fontSize: 12.5, fontWeight: FontWeight.w800, color: BrandColors.ink),
                 ),
               ],
             ),
-          ),
-          // Notification bell
-          GestureDetector(
-            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (c) => const NotificationsScreen())),
-            child: Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                shape: BoxShape.circle,
-                border: Border.all(color: Colors.grey.shade100),
-                boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 10, offset: const Offset(0, 2))],
-              ),
-              child: Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  const Icon(Icons.notifications_none_rounded, color: AppColors.textDark, size: 22),
-                  Positioned(
-                    top: -2, right: -2,
-                    child: Container(
-                      width: 9, height: 9,
-                      decoration: BoxDecoration(
-                        color: AppColors.primary,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: Colors.white, width: 1.5),
-                      ),
-                    ),
-                  ),
-                ],
+          ).animate().fadeIn(delay: (200 + i * 60).ms).scale(begin: const Offset(0.9, 0.9)),
+        );
+      }),
+    );
+  }
+
+  // ─────────────── What's new (CARD ads) ───────────────
+  // ─────────────── Groups (brands): all their items in the customer's lists ───────────────
+  Widget _buildGroups() {
+    if (_groupsLoading) {
+      return SizedBox(
+        height: 96,
+        child: Row(
+          children: List.generate(4, (i) => Container(
+                width: 72,
+                margin: const EdgeInsetsDirectional.only(end: 12),
+                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20)),
+              ).animate(onPlay: (c) => c.repeat()).shimmer(duration: 1200.ms, color: BrandColors.crimson.withOpacity(0.06))),
+        ),
+      );
+    }
+    return SizedBox(
+      height: 96,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        clipBehavior: Clip.none,
+        itemCount: _groups.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 12),
+        itemBuilder: (context, i) => _buildGroupTile(_groups[i]).animate().fadeIn(delay: (200 + i * 40).ms),
+      ),
+    );
+  }
+
+  Widget _buildGroupTile(Map<String, dynamic> g) {
+    final int id = int.tryParse('${g['id']}') ?? 0;
+    final String name = (g['nameAr'] ?? '').toString().trim();
+    final String imageUrl = (g['imageUrl'] ?? '').toString().trim();
+    return GestureDetector(
+      onTap: () => Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => GroupItemsScreen(groupId: id, groupName: name, imageUrl: imageUrl)),
+      ),
+      child: SizedBox(
+        width: 72,
+        child: Column(
+          children: [
+            NetLogo(
+              url: imageUrl,
+              size: 64,
+              radius: 20,
+              fallback: Text(
+                name.length > 3 ? name.substring(0, 3) : name,
+                style: GoogleFonts.cairo(fontSize: 16, fontWeight: FontWeight.w800, color: BrandColors.crimson),
               ),
             ),
-          ),
-          const SizedBox(width: 10),
-          // Logo
-          Container(
+            const SizedBox(height: 8),
+            Text(
+              name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: GoogleFonts.cairo(fontSize: 12, fontWeight: FontWeight.w700, color: BrandColors.ink),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildWhatsNew() {
+    if (_cardAdsLoading) {
+      return SizedBox(
+        height: 196,
+        child: Row(
+          children: List.generate(2, (i) => Container(
+                width: 150,
+                margin: const EdgeInsetsDirectional.only(end: 12),
+                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20)),
+              ).animate(onPlay: (c) => c.repeat()).shimmer(duration: 1200.ms, color: BrandColors.crimson.withOpacity(0.06))),
+        ),
+      );
+    }
+
+    return SizedBox(
+      height: 196,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        clipBehavior: Clip.none,
+        itemCount: _cardAds.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 12),
+        itemBuilder: (context, i) => _buildProductCard(_cardAds[i]).animate().fadeIn(delay: (300 + i * 60).ms),
+      ),
+    );
+  }
+
+  Widget _buildProductCard(Map<String, dynamic> ad) {
+    final String title = (ad['titleAr'] ?? ad['title'] ?? '').toString();
+    final String body = (ad['descriptionAr'] ?? '').toString().replaceAll(RegExp(r'[#*\[\]\(\)\r\n]'), ' ');
+    final List<String> imageUrls = (ad['imageUrl'] ?? '')
+        .toString()
+        .split(',')
+        .map((u) => u.trim())
+        .where((u) => u.startsWith('http'))
+        .toList();
+
+    final Widget placeholder = Container(
+      color: const Color(0xFFF2E8E9),
+      child: const Icon(Icons.inventory_2_outlined, color: BrandColors.crimson, size: 40),
+    );
+
+    return GestureDetector(
+      onTap: () => AdRouter.open(context, ad),
+      child: Container(
+        width: 150,
+        padding: const EdgeInsets.all(8),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(20),
+          boxShadow: [BoxShadow(color: BrandColors.crimsonDeep.withOpacity(0.06), blurRadius: 8, offset: const Offset(0, 2))],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(14),
+              child: SizedBox(
+                height: 110,
+                width: double.infinity,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    imageUrls.isNotEmpty
+                        ? Image.network(webHtmlElementStrategy: WebHtmlElementStrategy.prefer, imageUrls.first, fit: BoxFit.cover, errorBuilder: (_, __, ___) => placeholder)
+                        : placeholder,
+                    Positioned(
+                      top: 8,
+                      right: 8,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                        decoration: BoxDecoration(color: const Color(0xFFF5EEDF), borderRadius: BorderRadius.circular(99)),
+                        child: const Text('جديد', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFFB08A4A))),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
+              child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: BrandColors.ink)),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: Text(body, maxLines: 1, overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 12, color: BrandColors.ink60)),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ─────────────── Floating bottom nav ───────────────
+  Widget _buildBottomNav() {
+    final bool prices = UserSession.instance.canViewPrices;
+    final items = <({IconData icon, String label, Widget? screen})>[
+      (icon: Icons.home_outlined, label: 'الرئيسية', screen: null),
+      (icon: Icons.shopping_bag_outlined, label: 'طلباتي', screen: const OrdersScreen()),
+      (icon: Icons.description_outlined, label: 'الكشوفات', screen: const ReportsScreen()),
+      if (prices) (icon: Icons.receipt_long_outlined, label: 'فواتيري', screen: const InvoicesScreen()),
+      (icon: Icons.person_outline, label: 'حسابي', screen: const UserProfileScreen()),
+    ];
+
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        child: Directionality(
+          textDirection: TextDirection.rtl,
+          child: Container(
             padding: const EdgeInsets.all(8),
             decoration: BoxDecoration(
               color: Colors.white,
-              shape: BoxShape.circle,
-              border: Border.all(color: Colors.grey.shade100),
-              boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 10, offset: const Offset(0, 2))],
-            ),
-            child: Image.asset('assets/images/android-chrome-512x512.png', width: 24),
-          ),
-        ],
-      ).animate().fadeIn(duration: 400.ms).slideY(begin: -0.1, end: 0),
-    );
-  }
-
-
-
-  Widget _buildAdsSection() {
-    if (_adsLoading) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 20),
-        child: Column(
-          children: List.generate(2, (i) => Container(
-            height: 90,
-            margin: const EdgeInsets.only(bottom: 12),
-            decoration: BoxDecoration(color: Colors.grey.shade100, borderRadius: BorderRadius.circular(16)),
-          ).animate(onPlay: (c) => c.repeat()).shimmer(duration: 1200.ms, color: Colors.grey.shade200)),
-        ),
-      );
-    }
-
-    if (_ads.isEmpty) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-        child: Container(
-          padding: const EdgeInsets.all(20),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(16),
-            boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.03), blurRadius: 10)],
-          ),
-          child: Row(
-            children: [
-              Icon(Icons.campaign_outlined, color: Colors.grey.shade300, size: 36),
-              const SizedBox(width: 12),
-              Text('لا توجد إعلانات حالياً', style: GoogleFonts.cairo(color: Colors.grey, fontSize: 14)),
-            ],
-          ),
-        ),
-      );
-    }
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 20),
-      child: Column(
-        children: _ads.asMap().entries.map((entry) {
-          final index = entry.key;
-          final ad = entry.value;
-          final title = ad['titleAr'] ?? ad['title'] ?? '';
-          final body = (ad['descriptionAr'] ?? ad['body'] ?? ad['description'] ?? '').toString().replaceAll(RegExp(r'[#*\[\]\(\)\r\n]'), '');
-          final adType = (ad['adType'] ?? '').toString();
-          final date = ad['startDate'] ?? ad['date'] ?? ad['createdAt'] ?? '';
-          final imageUrl = (ad['imageUrl'] ?? '').toString();
-          final tagColor = _adTagColor(adType);
-
-          return GestureDetector(
-            onTap: () => Navigator.push(
-              context,
-              MaterialPageRoute(builder: (_) => AdDetailsScreen(ad: ad)),
-            ),
-            child: Container(
-              margin: const EdgeInsets.only(bottom: 12),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(16),
-                boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 12, offset: const Offset(0, 4))],
-              ),
-              child: Row(
-                children: [
-                  Container(
-                    width: 5,
-                    height: 90,
-                    decoration: BoxDecoration(
-                      color: tagColor,
-                      borderRadius: const BorderRadius.only(topRight: Radius.circular(16), bottomRight: Radius.circular(16)),
-                    ),
-                  ),
-                  const SizedBox(width: 14),
-                  if (imageUrl.isNotEmpty)
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(12),
-                      child: Image.network(imageUrl, width: 52, height: 52, fit: BoxFit.cover,
-                          errorBuilder: (_, __, ___) => Container(
-                            width: 52, height: 52,
-                            padding: const EdgeInsets.all(10),
-                            decoration: BoxDecoration(color: tagColor.withOpacity(0.1), borderRadius: BorderRadius.circular(12)),
-                            child: Icon(Icons.campaign_rounded, color: tagColor, size: 22),
-                          )),
-                    )
-                  else
-                    Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(color: tagColor.withOpacity(0.1), borderRadius: BorderRadius.circular(12)),
-                      child: Icon(_adTagIcon(adType), color: tagColor, size: 22),
-                    ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              if (adType.isNotEmpty)
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                  decoration: BoxDecoration(color: tagColor.withOpacity(0.12), borderRadius: BorderRadius.circular(20)),
-                                  child: Text(_adTypeLabel(adType), style: GoogleFonts.cairo(fontSize: 9, color: tagColor, fontWeight: FontWeight.bold)),
-                                ),
-                              const Spacer(),
-                              if (date.isNotEmpty)
-                                Text(_formatAdDate(date), style: GoogleFonts.cairo(fontSize: 10, color: Colors.grey.shade400)),
-                            ],
-                          ),
-                          const SizedBox(height: 5),
-                          Text(title, maxLines: 1, overflow: TextOverflow.ellipsis,
-                            style: GoogleFonts.cairo(fontSize: 13, fontWeight: FontWeight.bold, color: AppColors.textDark)),
-                          const SizedBox(height: 2),
-                          Text(body, maxLines: 1, overflow: TextOverflow.ellipsis,
-                            style: GoogleFonts.cairo(fontSize: 11, color: Colors.grey.shade500)),
-                        ],
-                      ),
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.only(left: 12),
-                    child: Icon(Icons.arrow_back_ios_new, size: 13, color: Colors.grey.shade300),
-                  ),
-                ],
-              ),
-            ).animate().fadeIn(delay: (750 + index * 80).ms).slideX(begin: 0.05, end: 0),
-          );
-        }).toList(),
-      ),
-    );
-  }
-
-  Color _adTagColor(String adType) {
-    if (adType == 'OFFER' || adType == 'DISCOUNT') return Colors.green;
-    if (adType == 'ALERT' || adType == 'WARNING') return Colors.orange;
-    if (adType == 'NEW') return const Color(0xFF0984E3);
-    return AppColors.primary;
-  }
-
-  IconData _adTagIcon(String adType) {
-    if (adType == 'OFFER' || adType == 'DISCOUNT') return Icons.local_offer_rounded;
-    if (adType == 'ALERT' || adType == 'WARNING') return Icons.warning_amber_rounded;
-    if (adType == 'NEW') return Icons.new_releases_rounded;
-    return Icons.campaign_rounded;
-  }
-
-  String _adTypeLabel(String adType) {
-    switch (adType) {
-      case 'CARD': return 'إعلان';
-      case 'OFFER': return 'عرض';
-      case 'DISCOUNT': return 'خصم';
-      case 'ALERT': return 'تنبيه';
-      case 'NEW': return 'جديد';
-      default: return adType;
-    }
-  }
-
-  Widget _buildCardAdsSection() {
-    if (_cardAdsLoading) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 20),
-        child: Column(
-          children: List.generate(2, (i) => Container(
-            height: 120,
-            margin: const EdgeInsets.only(bottom: 12),
-            decoration: BoxDecoration(color: Colors.grey.shade100, borderRadius: BorderRadius.circular(16)),
-          ).animate(onPlay: (c) => c.repeat()).shimmer(duration: 1200.ms, color: Colors.grey.shade200)),
-        ),
-      );
-    }
-
-    if (_cardAds.isEmpty) {
-      return const SizedBox.shrink();
-    }
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 20),
-      child: Column(
-        children: _cardAds.asMap().entries.map((entry) {
-          final index = entry.key;
-          final ad = entry.value;
-          final title = ad['titleAr'] ?? ad['title'] ?? '';
-          final body = (ad['descriptionAr'] ?? '').toString().replaceAll(RegExp(r'[#*\[\]\(\)\r\n]'), '');
-          final imageUrls = (ad['imageUrl'] ?? '').toString().split(',').map((u) => u.trim()).where((u) => u.startsWith('http')).toList();
-          final firstImage = imageUrls.isNotEmpty ? imageUrls.first : '';
-
-          return GestureDetector(
-            onTap: () => Navigator.push(
-              context,
-              MaterialPageRoute(builder: (_) => AdDetailsScreen(ad: ad)),
-            ),
-            child: Container(
-              margin: const EdgeInsets.only(bottom: 12),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(16),
-                boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 12, offset: const Offset(0, 4))],
-              ),
-              child: Row(
-                children: [
-                  // Product Image
-                  if (firstImage.isNotEmpty)
-                    ClipRRect(
-                      borderRadius: const BorderRadius.only(topRight: Radius.circular(16), bottomRight: Radius.circular(16)),
-                      child: Image.network(firstImage, width: 100, height: 100, fit: BoxFit.cover,
-                          errorBuilder: (_, __, ___) => Container(
-                            width: 100, height: 100,
-                            color: Colors.grey.shade100,
-                            child: const Icon(Icons.image_outlined, color: Colors.grey, size: 32),
-                          )),
-                    )
-                  else
-                    Container(
-                      width: 100, height: 100,
-                      decoration: BoxDecoration(
-                        color: Colors.grey.shade100,
-                        borderRadius: const BorderRadius.only(topRight: Radius.circular(16), bottomRight: Radius.circular(16)),
-                      ),
-                      child: const Icon(Icons.inventory_2_outlined, color: Colors.grey, size: 32),
-                    ),
-                  const SizedBox(width: 14),
-                  // Content
-                  Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          if (imageUrls.length > 1)
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                              margin: const EdgeInsets.only(bottom: 4),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFF0984E3).withOpacity(0.1),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Text('${imageUrls.length} صور', style: GoogleFonts.cairo(fontSize: 9, color: const Color(0xFF0984E3), fontWeight: FontWeight.bold)),
-                            ),
-                          Text(title, maxLines: 2, overflow: TextOverflow.ellipsis,
-                            style: GoogleFonts.cairo(fontSize: 13, fontWeight: FontWeight.bold, color: AppColors.textDark)),
-                          const SizedBox(height: 4),
-                          Text(body, maxLines: 2, overflow: TextOverflow.ellipsis,
-                            style: GoogleFonts.cairo(fontSize: 11, color: Colors.grey.shade500, height: 1.4)),
-                        ],
-                      ),
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.only(left: 12),
-                    child: Icon(Icons.arrow_back_ios_new, size: 13, color: Colors.grey.shade300),
-                  ),
-                ],
-              ),
-            ).animate().fadeIn(delay: (850 + index * 80).ms).slideX(begin: 0.05, end: 0),
-          );
-        }).toList(),
-      ),
-    );
-  }
-
-  String _formatAdDate(String raw) {
-    try {
-      // Handle dd-MM-yyyy format
-      if (raw.contains('-') && raw.length == 10) {
-        final parts = raw.split('-');
-        if (parts.length == 3 && parts[0].length == 2) {
-          return '${parts[0]}/${parts[1]}/${parts[2]}';
-        }
-      }
-      final dt = DateTime.parse(raw);
-      final diff = DateTime.now().difference(dt);
-      if (diff.inDays == 0) return 'اليوم';
-      if (diff.inDays == 1) return 'أمس';
-      if (diff.inDays < 7) return 'منذ ${diff.inDays} أيام';
-      return '${dt.day}/${dt.month}';
-    } catch (_) { return raw; }
-  }
-
-  Widget _buildQuickActionCard(int index) {
-    final action = _quickActions[index];
-    return GestureDetector(
-      onTap: () => _navigateToAction(index),
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 4),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: action.color.withOpacity(0.1)),
-          boxShadow: [
-            BoxShadow(color: action.color.withOpacity(0.08), blurRadius: 15, offset: const Offset(0, 6)),
-          ],
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [action.color, action.lightColor],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
-                borderRadius: BorderRadius.circular(12),
-                boxShadow: [BoxShadow(color: action.color.withOpacity(0.3), blurRadius: 8, offset: const Offset(0, 3))],
-              ),
-              child: Icon(action.icon, color: Colors.white, size: 22),
-            ),
-            const SizedBox(height: 10),
-            Text(
-              action.title,
-              style: GoogleFonts.cairo(color: AppColors.textDark, fontSize: 11, fontWeight: FontWeight.bold),
-              textAlign: TextAlign.center,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildRecentNotifications() {
-    if (_notificationsLoading) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 20),
-        child: Column(
-          children: List.generate(3, (i) => _buildNotificationShimmer()).toList(),
-        ),
-      );
-    }
-
-    if (_recentNotifications.isEmpty) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
-        child: Container(
-          padding: const EdgeInsets.all(24),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(18),
-            boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.03), blurRadius: 15, offset: const Offset(0, 5))],
-          ),
-          child: Column(
-            children: [
-              Icon(Icons.notifications_off_outlined, size: 48, color: Colors.grey.shade300),
-              const SizedBox(height: 10),
-              Text('لا توجد إشعارات حالياً', style: GoogleFonts.cairo(color: Colors.grey, fontSize: 14)),
-            ],
-          ),
-        ),
-      );
-    }
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 20),
-      child: Container(
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(18),
-          boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.03), blurRadius: 15, offset: const Offset(0, 5))],
-        ),
-        child: Column(
-          children: _recentNotifications.asMap().entries.map((entry) {
-            final int index = entry.key;
-            final item = entry.value as Map<String, dynamic>;
-            final bool isRead = (item['isRead'] ?? item['IS_READ'] ?? 0) == 1;
-            final bool isLast = index == _recentNotifications.length - 1;
-
-            // Format date
-            String dateStr = item['createdAt'] ?? item['CREATED_AT'] ?? '';
-            String formattedTime = '';
-            try {
-              DateTime dt = DateTime.parse(dateStr);
-              final now = DateTime.now();
-              final diff = now.difference(dt);
-              if (diff.inMinutes < 60) {
-                formattedTime = 'منذ ${diff.inMinutes} دقيقة';
-              } else if (diff.inHours < 24) {
-                formattedTime = 'منذ ${diff.inHours} ساعة';
-              } else if (diff.inDays < 7) {
-                formattedTime = 'منذ ${diff.inDays} يوم';
-              } else {
-                formattedTime = intl.DateFormat('MM/dd', 'en_US').format(dt);
-              }
-            } catch (e) {
-              formattedTime = dateStr;
-            }
-
-            // Get icon based on screen name
-            IconData notifIcon = Icons.notifications_outlined;
-            Color notifColor = AppColors.primary;
-            String? screen = item['screenName'] ?? item['SCREEN_NAME'];
-            if (screen == 'ORDER_VIEW' || screen == 'ORDERS_WORK' || screen == 'ORDERS_WAIT') {
-              notifIcon = Icons.shopping_bag_outlined;
-              notifColor = const Color(0xFF0984E3);
-            } else if (screen == 'REPORT_DETAILS' || screen == 'REPORTS') {
-              notifIcon = Icons.description_outlined;
-              notifColor = const Color(0xFF6C5CE7);
-            }
-
-            return Column(
-              children: [
-                Material(
-                  color: Colors.transparent,
-                  child: InkWell(
-                    onTap: () => _handleNotificationClick(item),
-                    borderRadius: BorderRadius.circular(index == 0 && isLast ? 18 : index == 0 ? const BorderRadius.vertical(top: Radius.circular(18)).topLeft.x : isLast ? const BorderRadius.vertical(bottom: Radius.circular(18)).bottomLeft.x : 0),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                      child: Row(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.all(10),
-                            decoration: BoxDecoration(
-                              color: isRead ? Colors.grey.shade100 : notifColor.withOpacity(0.1),
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: Icon(notifIcon, color: isRead ? Colors.grey : notifColor, size: 20),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  item['title'] ?? item['TITLE'] ?? 'إشعار جديد',
-                                  style: GoogleFonts.cairo(
-                                    fontSize: 13,
-                                    fontWeight: isRead ? FontWeight.w600 : FontWeight.bold,
-                                    color: AppColors.textDark,
-                                  ),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  item['body'] ?? item['BODY'] ?? '',
-                                  style: GoogleFonts.cairo(fontSize: 11, color: AppColors.textLight),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.end,
-                            children: [
-                              Text(formattedTime, style: GoogleFonts.cairo(fontSize: 10, color: Colors.grey)),
-                              if (!isRead) ...[
-                                const SizedBox(height: 4),
-                                Container(
-                                  width: 8, height: 8,
-                                  decoration: BoxDecoration(color: AppColors.primary, shape: BoxShape.circle),
-                                ),
-                              ],
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-                if (!isLast) Divider(height: 1, indent: 60, color: Colors.grey.shade100),
-              ],
-            );
-          }).toList(),
-        ),
-      ).animate().fadeIn(delay: 650.ms),
-    );
-  }
-
-  Widget _buildNotificationShimmer() {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Row(
-        children: [
-          Container(width: 40, height: 40, decoration: BoxDecoration(color: Colors.grey.shade100, borderRadius: BorderRadius.circular(10))),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(height: 12, width: 120, decoration: BoxDecoration(color: Colors.grey.shade100, borderRadius: BorderRadius.circular(4))),
-                const SizedBox(height: 6),
-                Container(height: 10, width: 200, decoration: BoxDecoration(color: Colors.grey.shade50, borderRadius: BorderRadius.circular(4))),
+              borderRadius: BorderRadius.circular(24),
+              boxShadow: [
+                BoxShadow(color: BrandColors.crimsonDeep.withOpacity(0.14), blurRadius: 30, offset: const Offset(0, 10)),
               ],
             ),
+            child: Row(
+              children: List.generate(items.length, (i) {
+                final item = items[i];
+                final bool on = i == _selectedNavIndex;
+                return Expanded(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () async {
+                      if (item.screen == null) return;
+                      setState(() => _selectedNavIndex = i);
+                      await Navigator.push(context, MaterialPageRoute(builder: (c) => item.screen!));
+                      // back on the home page
+                      if (mounted) setState(() => _selectedNavIndex = 0);
+                    },
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        AnimatedContainer(
+                          duration: 200.ms,
+                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: on ? BrandColors.crimson08 : Colors.transparent,
+                            borderRadius: BorderRadius.circular(99),
+                          ),
+                          child: Icon(item.icon, size: 22, color: on ? BrandColors.crimson : BrandColors.ink40),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          item.label,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: on ? FontWeight.w800 : FontWeight.w600,
+                            color: on ? BrandColors.crimson : BrandColors.ink40,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              }),
+            ),
           ),
-        ],
-      ),
-    ).animate(onPlay: (c) => c.repeat()).shimmer(duration: 1200.ms, color: Colors.grey.shade200);
-  }
-
-  Widget _buildBottomNav() {
-    return Container(
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.06), blurRadius: 20, offset: const Offset(0, -5))],
-      ),
-      child: ClipRRect(
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-        child: BottomNavigationBar(
-          currentIndex: _selectedNavIndex,
-          onTap: (index) {
-            setState(() => _selectedNavIndex = index);
-            if (index == 1) {
-              Navigator.push(context, MaterialPageRoute(builder: (c) => const OrdersScreen()));
-            } else if (index == 2) {
-              Navigator.push(context, MaterialPageRoute(builder: (c) => const ReportsScreen()));
-            } else if (index == 3) {
-              if (UserSession.instance.canViewPrices) {
-                Navigator.push(context, MaterialPageRoute(builder: (c) => const InvoicesScreen()));
-              } else {
-                Navigator.push(context, MaterialPageRoute(builder: (c) => const UserProfileScreen()));
-              }
-            } else if (index == 4) {
-              Navigator.push(context, MaterialPageRoute(builder: (c) => const UserProfileScreen()));
-            }
-          },
-          type: BottomNavigationBarType.fixed,
-          backgroundColor: Colors.white,
-          selectedItemColor: AppColors.primary,
-          unselectedItemColor: Colors.grey.shade400,
-          showUnselectedLabels: true,
-          elevation: 0,
-          selectedLabelStyle: GoogleFonts.cairo(fontWeight: FontWeight.bold, fontSize: 11),
-          unselectedLabelStyle: GoogleFonts.cairo(fontWeight: FontWeight.w500, fontSize: 11),
-          items: [
-            _buildNavItem(Icons.grid_view_rounded, 'الرئيسية', 0),
-            _buildNavItem(Icons.shopping_bag_outlined, 'طلباتي', 1),
-            _buildNavItem(Icons.description_outlined, 'الكشوفات', 2),
-            if (UserSession.instance.canViewPrices)
-              _buildNavItem(Icons.receipt_long_outlined, 'فواتيري', 3),
-            _buildNavItem(Icons.person_outline, 'حسابي', UserSession.instance.canViewPrices ? 4 : 3),
-          ],
         ),
       ),
-    );
-  }
-
-  BottomNavigationBarItem _buildNavItem(IconData icon, String label, int index) {
-    return BottomNavigationBarItem(
-      icon: Container(
-        padding: const EdgeInsets.all(6),
-        decoration: BoxDecoration(
-          color: _selectedNavIndex == index ? AppColors.primary.withOpacity(0.1) : Colors.transparent,
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Icon(icon, size: 22),
-      ),
-      label: label,
     );
   }
 }

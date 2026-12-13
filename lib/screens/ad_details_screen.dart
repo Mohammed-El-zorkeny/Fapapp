@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
-import 'package:google_fonts/google_fonts.dart';
-import '../utils/app_colors.dart';
+import '../utils/auth_theme.dart';
+import '../widgets/brand_widgets.dart';
 
 class AdDetailsScreen extends StatefulWidget {
   final Map<String, dynamic> ad;
@@ -48,189 +48,142 @@ class _AdDetailsScreenState extends State<AdDetailsScreen> {
   @override
   Widget build(BuildContext context) {
     final ad = widget.ad;
-    final title = ad['titleAr'] ?? ad['title'] ?? 'إعلان';
-    final body = ad['descriptionAr'] ?? ad['body'] ?? ad['description'] ?? '';
-    final date = ad['startDate'] ?? ad['createdAt'] ?? ad['date'] ?? '';
-    final adType = (ad['adType'] ?? ad['tag'] ?? ad['category'] ?? '').toString();
-    final Color tagColor = _tagColor(adType);
+    final String title = (ad['titleAr'] ?? ad['title'] ?? 'إعلان').toString();
+    final String body = (ad['descriptionAr'] ?? ad['body'] ?? ad['description'] ?? '').toString();
+    final String date = (ad['startDate'] ?? ad['createdAt'] ?? ad['date'] ?? '').toString();
+    final String adType = (ad['adType'] ?? ad['tag'] ?? ad['category'] ?? '').toString();
     final bool hasImages = _imageUrls.isNotEmpty;
+    final double topPadding = MediaQuery.of(context).padding.top;
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF8F9FC),
+      backgroundColor: BrandColors.background,
       body: Directionality(
         textDirection: TextDirection.rtl,
-        child: CustomScrollView(
+        child: SingleChildScrollView(
           physics: const BouncingScrollPhysics(),
-          slivers: [
-            // Hero App Bar with image carousel or gradient
-            SliverAppBar(
-              expandedHeight: hasImages ? 320 : 180,
-              pinned: true,
-              backgroundColor: Colors.black,
-              leading: GestureDetector(
-                onTap: () => Navigator.pop(context),
-                child: Container(
-                  margin: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withOpacity(0.2),
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Icon(Icons.arrow_forward_ios, color: Colors.white, size: 18),
-                ),
-              ),
-              flexibleSpace: FlexibleSpaceBar(
-                background: hasImages
-                    ? Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          // Black background so contain doesn't show gaps
-                          Container(color: Colors.black),
-                          // Image carousel — contain shows full image
-                          PageView.builder(
-                            controller: _pageController,
-                            itemCount: _imageUrls.length,
-                            onPageChanged: (index) {
-                              setState(() => _currentPage = index);
-                            },
-                            itemBuilder: (context, index) {
-                              return Image.network(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Images (or crimson header) with back tile and page dots
+              SizedBox(
+                height: hasImages ? 320 + topPadding : 220 + topPadding,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    hasImages
+                        ? Container(
+                            color: BrandColors.crimsonInk,
+                            child: PageView.builder(
+                              controller: _pageController,
+                              itemCount: _imageUrls.length,
+                              onPageChanged: (index) => setState(() => _currentPage = index),
+                              itemBuilder: (context, index) => Image.network(webHtmlElementStrategy: WebHtmlElementStrategy.prefer, 
                                 _imageUrls[index],
                                 fit: BoxFit.contain,
                                 errorBuilder: (_, __, ___) => _gradientHeader(),
-                              );
-                            },
-                          ),
-                          // Subtle bottom gradient for dots readability
-                          Positioned(
-                            bottom: 0,
-                            left: 0,
-                            right: 0,
-                            height: 60,
-                            child: Container(
+                              ),
+                            ),
+                          )
+                        : _gradientHeader(),
+                    Positioned(
+                      top: topPadding + 12,
+                      right: 16,
+                      child: BrandTile(
+                        onTap: () => Navigator.pop(context),
+                        child: const Icon(Icons.arrow_forward_ios_rounded, size: 18, color: BrandColors.ink),
+                      ),
+                    ),
+                    if (_imageUrls.length > 1)
+                      Positioned(
+                        bottom: 40,
+                        left: 0,
+                        right: 0,
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: List.generate(_imageUrls.length, (index) {
+                            final bool on = _currentPage == index;
+                            return AnimatedContainer(
+                              duration: const Duration(milliseconds: 300),
+                              margin: const EdgeInsets.symmetric(horizontal: 3),
+                              width: on ? 20 : 6,
+                              height: 6,
                               decoration: BoxDecoration(
-                                gradient: LinearGradient(
-                                  begin: Alignment.topCenter,
-                                  end: Alignment.bottomCenter,
-                                  colors: [Colors.transparent, Colors.black.withOpacity(0.4)],
-                                ),
+                                color: on ? Colors.white : Colors.white.withOpacity(0.5),
+                                borderRadius: BorderRadius.circular(6),
                               ),
-                            ),
-                          ),
-                          // Page dots indicator
-                          if (_imageUrls.length > 1)
-                            Positioned(
-                              bottom: 16,
-                              left: 0,
-                              right: 0,
-                              child: Row(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: List.generate(_imageUrls.length, (index) {
-                                  return AnimatedContainer(
-                                    duration: const Duration(milliseconds: 300),
-                                    margin: const EdgeInsets.symmetric(horizontal: 3),
-                                    width: _currentPage == index ? 24 : 8,
-                                    height: 8,
-                                    decoration: BoxDecoration(
-                                      color: _currentPage == index ? Colors.white : Colors.white.withOpacity(0.4),
-                                      borderRadius: BorderRadius.circular(4),
-                                    ),
-                                  );
-                                }),
-                              ),
-                            ),
-                          // Image count badge
-                          if (_imageUrls.length > 1)
-                            Positioned(
-                              top: 50,
-                              left: 16,
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                decoration: BoxDecoration(
-                                  color: Colors.black.withOpacity(0.5),
-                                  borderRadius: BorderRadius.circular(20),
-                                ),
-                                child: Text(
-                                  '${_currentPage + 1}/${_imageUrls.length}',
-                                  style: GoogleFonts.cairo(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
-                                ),
-                              ),
-                            ),
-                        ],
-                      )
-                    : _gradientHeader(),
-              ),
-            ),
-
-            // Content
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // Tag + Date row
-                    Row(
-                      children: [
-                        if (adType.isNotEmpty)
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                            decoration: BoxDecoration(
-                              color: tagColor.withOpacity(0.12),
-                              borderRadius: BorderRadius.circular(20),
-                            ),
-                            child: Text(_adTypeLabel(adType), style: GoogleFonts.cairo(fontSize: 11, color: tagColor, fontWeight: FontWeight.bold)),
-                          ),
-                        const Spacer(),
-                        if (date.isNotEmpty)
-                          Row(
-                            children: [
-                              Icon(Icons.access_time_rounded, size: 13, color: Colors.grey.shade400),
-                              const SizedBox(width: 4),
-                              Text(_formatDate(date), style: GoogleFonts.cairo(fontSize: 11, color: Colors.grey)),
-                            ],
-                          ),
-                      ],
-                    ).animate().fadeIn(delay: 100.ms),
-
-                    const SizedBox(height: 14),
-
-                    // Title
-                    Text(
-                      title,
-                      style: GoogleFonts.cairo(fontSize: 22, fontWeight: FontWeight.bold, color: AppColors.textDark, height: 1.4),
-                    ).animate().fadeIn(delay: 200.ms).slideY(begin: 0.1, end: 0),
-
-                    const SizedBox(height: 16),
-
-                    // Divider
-                    Container(height: 2, width: 40, decoration: BoxDecoration(color: AppColors.primary, borderRadius: BorderRadius.circular(2)))
-                        .animate().fadeIn(delay: 300.ms),
-
-                    const SizedBox(height: 16),
-
-                    // Body text
-                    if (body.isNotEmpty)
-                      Container(
-                        padding: const EdgeInsets.all(18),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(16),
-                          boxShadow: [
-                            BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 12, offset: const Offset(0, 4)),
-                          ],
+                            );
+                          }),
                         ),
-                        child: Text(
-                          body.replaceAll(RegExp(r'\r\n|\r|\n'), '\n').replaceAll(RegExp(r'[#*\[\]\(\)]'), ''),
-                          style: GoogleFonts.cairo(fontSize: 15, color: AppColors.textMedium, height: 1.8),
-                        ),
-                      ).animate().fadeIn(delay: 400.ms).slideY(begin: 0.1, end: 0),
-
-                    const SizedBox(height: 40),
+                      ),
                   ],
                 ),
               ),
-            ),
-          ],
+
+              // Content sheet
+              Transform.translate(
+                offset: const Offset(0, -24),
+                child: Container(
+                  padding: const EdgeInsets.fromLTRB(20, 24, 20, 32),
+                  decoration: const BoxDecoration(
+                    color: BrandColors.background,
+                    borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          if (adType.isNotEmpty) ...[BrandChip(_adTypeLabel(adType), tone: _tagTone(adType)), const SizedBox(width: 8)],
+                          if (date.isNotEmpty) Text(_formatDate(date), style: TextStyle(fontSize: 12, color: BrandColors.ink60)),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Text(title,
+                          style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w800, color: BrandColors.ink, height: 1.4)),
+                      if (body.isNotEmpty) ...[
+                        const SizedBox(height: 12),
+                        Text(
+                          body.replaceAll(RegExp(r'\r\n|\r|\n'), '\n').replaceAll(RegExp(r'[#*\[\]\(\)]'), ''),
+                          style: TextStyle(fontSize: 14.5, color: BrandColors.ink80, height: 1.9),
+                        ),
+                      ],
+                      if (_imageUrls.length > 1) ...[
+                        const SizedBox(height: 20),
+                        SizedBox(
+                          height: 60,
+                          child: ListView.separated(
+                            scrollDirection: Axis.horizontal,
+                            itemCount: _imageUrls.length,
+                            separatorBuilder: (_, __) => const SizedBox(width: 8),
+                            itemBuilder: (context, i) => GestureDetector(
+                              onTap: () => _pageController.animateToPage(i,
+                                  duration: const Duration(milliseconds: 350), curve: Curves.easeInOut),
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 200),
+                                width: 60,
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(
+                                    color: i == _currentPage ? BrandColors.crimson : Colors.transparent,
+                                    width: 2,
+                                  ),
+                                ),
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(12),
+                                  child: Image.network(webHtmlElementStrategy: WebHtmlElementStrategy.prefer, _imageUrls[i], fit: BoxFit.cover,
+                                      errorBuilder: (_, __, ___) => Container(color: BrandColors.crimson08)),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ).animate().fadeIn(duration: 300.ms).slideY(begin: 0.04, end: 0),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -238,27 +191,17 @@ class _AdDetailsScreenState extends State<AdDetailsScreen> {
 
   Widget _gradientHeader() {
     return Container(
-      decoration: const BoxDecoration(gradient: AppColors.primaryGradient),
-      child: Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const Icon(Icons.campaign_rounded, color: Colors.white, size: 56),
-            const SizedBox(height: 8),
-            Text('إعلان', style: GoogleFonts.cairo(color: Colors.white70, fontSize: 14)),
-          ],
-        ),
-      ),
+      decoration: const BoxDecoration(gradient: BrandColors.header),
+      child: Center(child: Icon(Icons.campaign_outlined, color: Colors.white.withOpacity(0.4), size: 72)),
     );
   }
 
-  Color _tagColor(String adType) {
-    if (adType == 'OFFER' || adType == 'DISCOUNT') return Colors.green;
-    if (adType == 'ALERT' || adType == 'WARNING') return Colors.orange;
-    if (adType == 'NEW') return Colors.blue;
-    return AppColors.primary;
+  BrandTone _tagTone(String adType) {
+    if (adType == 'OFFER' || adType == 'DISCOUNT') return BrandTone.ok;
+    if (adType == 'ALERT' || adType == 'WARNING') return BrandTone.warn;
+    if (adType == 'NEW') return BrandTone.gold;
+    return BrandTone.crimson;
   }
-
   String _adTypeLabel(String adType) {
     switch (adType) {
       case 'CARD': return 'منتج';

@@ -135,6 +135,8 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
           return {
             ...Map<String, dynamic>.from(item),
             'controller': TextEditingController(text: '0'),
+            'reason': 'تالف',
+            'customReasonController': TextEditingController(),
           };
         }).toList();
         _filterItems();
@@ -338,11 +340,22 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
   Future<void> _submitReturn({required bool withPayment}) async {
     final returns = _invoiceItems
         .where((item) => (int.tryParse(item['controller'].text) ?? 0) > 0)
-        .map((item) => {
-              'invoiceDtlId':
-                  item['invoiceDtlId'] ?? item['invoice_dtl_id'] ?? 0,
-              'qty': int.tryParse(item['controller'].text) ?? 0,
-            })
+        .map((item) {
+          final selectedR = item['reason']?.toString() ?? 'تالف';
+          final customR = item['customReasonController']?.text.trim() ?? '';
+          final calculatedReason = (selectedR == 'سبب آخر' && customR.isNotEmpty) ? customR : selectedR;
+          final effectiveReason = (item['returnReason'] != null && item['returnReason'].toString().trim().isNotEmpty)
+              ? item['returnReason'].toString().trim()
+              : calculatedReason;
+          return {
+            'invoiceDtlId':
+                item['invoiceDtlId'] ?? item['invoice_dtl_id'] ?? 0,
+            'qty': int.tryParse(item['controller'].text) ?? 0,
+            'returnReason': effectiveReason,
+            'reason': effectiveReason,
+            'notes': effectiveReason,
+          };
+        })
         .toList();
 
     setState(() => _isLoading = true);
@@ -874,6 +887,34 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
                     ),
                 ],
               ),
+              if (returnQty > 0) ...[
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: Colors.orange.shade50,
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: Colors.orange.shade200),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.info_outline,
+                          size: 13, color: Colors.orange.shade800),
+                      const SizedBox(width: 4),
+                      Text(
+                        'سبب المرتجع: ${item['notes'] ?? item['reason'] ?? 'تالف'}',
+                        style: GoogleFonts.cairo(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.orange.shade900,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ],
           ),
         ),
@@ -905,76 +946,150 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
 
   void _updateItemQty(Map<String, dynamic> item, int soldQty) {
     int currentQty = int.tryParse(item['controller'].text) ?? 0;
+    String selectedReason = item['reason'] ?? 'تالف';
+    final TextEditingController customController =
+        item['customReasonController'] as TextEditingController? ??
+            TextEditingController(text: item['customReason'] ?? '');
+
+    const reasons = [
+      'تالف',
+      'لم تصل للعميل',
+      'لم تخرج من المخزن',
+      'سبب آخر',
+    ];
 
     showDialog(
       context: context,
-      builder: (context) => Directionality(
+      builder: (dialogContext) => Directionality(
         textDirection: TextDirection.rtl,
         child: AlertDialog(
           shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(15)),
-          title: Text('تعديل الكمية المرتجعة',
+              borderRadius: BorderRadius.circular(16)),
+          title: Text('تعديل الكمية وسبب المرتجع',
               style: GoogleFonts.cairo(
                   fontWeight: FontWeight.bold, fontSize: 18),
               textAlign: TextAlign.center),
-          content: StatefulBuilder(
-            builder: (context, setDialogState) => Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(item['nameAr'] ?? '',
-                    style: GoogleFonts.cairo(fontSize: 13),
-                    textAlign: TextAlign.center),
-                const SizedBox(height: 6),
-                Text('الكمية المباعة: $soldQty',
-                    style: GoogleFonts.cairo(
-                        color: Colors.grey, fontSize: 13)),
-                const SizedBox(height: 20),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    InkWell(
-                      onTap: () {
-                        if (currentQty > 0) {
-                          setDialogState(() => currentQty--);
-                        }
-                      },
-                      child: const Icon(Icons.remove_circle_outline,
-                          color: Colors.red, size: 40),
-                    ),
-                    Padding(
-                      padding:
-                          const EdgeInsets.symmetric(horizontal: 25),
-                      child: Text('$currentQty',
+          content: SingleChildScrollView(
+            child: StatefulBuilder(
+              builder: (context, setDialogState) => Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(item['nameAr'] ?? '',
+                      style: GoogleFonts.cairo(
+                          fontSize: 13, fontWeight: FontWeight.w600),
+                      textAlign: TextAlign.center),
+                  const SizedBox(height: 4),
+                  Text('الكمية المباعة: $soldQty',
+                      style: GoogleFonts.cairo(
+                          color: Colors.grey.shade600, fontSize: 12),
+                      textAlign: TextAlign.center),
+                  const SizedBox(height: 16),
+                  
+                  // ── Stepper ──
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      InkWell(
+                        onTap: () {
+                          if (currentQty > 0) {
+                            setDialogState(() => currentQty--);
+                          }
+                        },
+                        child: const Icon(Icons.remove_circle_outline,
+                            color: Colors.red, size: 38),
+                      ),
+                      Padding(
+                        padding:
+                            const EdgeInsets.symmetric(horizontal: 20),
+                        child: Text('$currentQty',
+                            style: GoogleFonts.cairo(
+                                fontSize: 26,
+                                fontWeight: FontWeight.bold,
+                                color: AppColors.primary)),
+                      ),
+                      InkWell(
+                        onTap: () {
+                          if (currentQty < soldQty) {
+                            setDialogState(() => currentQty++);
+                          } else {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                    'الكمية لا يمكن أن تتجاوز المباعة'),
+                                duration: Duration(seconds: 1),
+                              ),
+                            );
+                          }
+                        },
+                        child: const Icon(Icons.add_circle_outline,
+                            color: Colors.green, size: 38),
+                      ),
+                    ],
+                  ),
+                  
+                  if (currentQty > 0) ...[
+                    const SizedBox(height: 20),
+                    Text('سبب المرتجع:',
+                        style: GoogleFonts.cairo(
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold,
+                            color: AppColors.textDark)),
+                    const SizedBox(height: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      decoration: BoxDecoration(
+                        color: Colors.grey.shade50,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: Colors.grey.shade300),
+                      ),
+                      child: DropdownButtonHideUnderline(
+                        child: DropdownButton<String>(
+                          value: reasons.contains(selectedReason)
+                              ? selectedReason
+                              : 'سبب آخر',
+                          isExpanded: true,
                           style: GoogleFonts.cairo(
-                              fontSize: 28,
-                              fontWeight: FontWeight.bold,
-                              color: AppColors.primary)),
+                              fontSize: 13, color: AppColors.textDark),
+                          items: reasons.map((r) {
+                            return DropdownMenuItem<String>(
+                              value: r,
+                              child: Text(r, style: GoogleFonts.cairo(fontSize: 13)),
+                            );
+                          }).toList(),
+                          onChanged: (val) {
+                            if (val != null) {
+                              setDialogState(() => selectedReason = val);
+                            }
+                          },
+                        ),
+                      ),
                     ),
-                    InkWell(
-                      onTap: () {
-                        if (currentQty < soldQty) {
-                          setDialogState(() => currentQty++);
-                        } else {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text(
-                                  'الكمية لا يمكن أن تتجاوز المباعة'),
-                              duration: Duration(seconds: 1),
-                            ),
-                          );
-                        }
-                      },
-                      child: const Icon(Icons.add_circle_outline,
-                          color: Colors.green, size: 40),
-                    ),
+                    if (selectedReason == 'سبب آخر') ...[
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: customController,
+                        style: GoogleFonts.cairo(fontSize: 13),
+                        decoration: InputDecoration(
+                          hintText: 'أدخل السبب بالتفصيل...',
+                          hintStyle: GoogleFonts.cairo(fontSize: 12, color: Colors.grey),
+                          contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 10),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                            borderSide: BorderSide(color: Colors.grey.shade300),
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
-                ),
-              ],
+                ],
+              ),
             ),
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.pop(context),
+              onPressed: () => Navigator.pop(dialogContext),
               child: Text('إلغاء',
                   style: GoogleFonts.cairo(color: Colors.grey)),
             ),
@@ -985,9 +1100,21 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
                     borderRadius: BorderRadius.circular(10)),
               ),
               onPressed: () {
-                setState(
-                    () => item['controller'].text = currentQty.toString());
-                Navigator.pop(context);
+                setState(() {
+                  item['controller'].text = currentQty.toString();
+                  item['reason'] = selectedReason;
+                  item['customReasonController'] = customController;
+                  final customText = customController.text.trim();
+                  final effective = (selectedReason == 'سبب آخر' && customText.isNotEmpty)
+                      ? customText
+                      : selectedReason;
+                  if (selectedReason == 'سبب آخر') {
+                    item['customReason'] = customText;
+                  }
+                  item['returnReason'] = effective;
+                  item['notes'] = effective;
+                });
+                Navigator.pop(dialogContext);
               },
               child: Text('تأكيد',
                   style: GoogleFonts.cairo(color: Colors.white)),

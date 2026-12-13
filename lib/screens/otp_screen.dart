@@ -5,7 +5,7 @@ import 'package:pin_code_fields/pin_code_fields.dart';
 import '../utils/app_colors.dart';
 import '../services/api_service.dart';
 import '../services/storage_service.dart';
-import '../widgets/custom_button.dart';
+import '../utils/auth_theme.dart';
 import 'home_screen.dart';
 import 'salesman_dashboard_screen.dart';
 import 'manstock_dashboard_screen.dart';
@@ -86,6 +86,7 @@ class _OtpScreenState extends State<OtpScreen> {
         'canViewItemCard': responseData['canViewItemCard'],
         'canChangeLocation': responseData['canChangeLocation'],
         'canReviewDeliveryInvoices': responseData['canReviewDeliveryInvoices'],
+        'canPrepareOrders': responseData['canPrepareOrders'],
       });
 
       await UserSession.instance.load();
@@ -159,311 +160,141 @@ class _OtpScreenState extends State<OtpScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final screenHeight = MediaQuery.of(context).size.height;
-    final isSmallScreen = screenHeight < 700;
+    final isSmallScreen = MediaQuery.of(context).size.height < 700;
+    final String shownPhone = widget.phoneNumber.length >= 11
+        ? widget.phoneNumber.replaceRange(7, 11, '****')
+        : widget.phoneNumber;
 
     return Scaffold(
-      backgroundColor: AppColors.background,
+      backgroundColor: AuthColors.background,
       resizeToAvoidBottomInset: true,
       body: SafeArea(
         child: Directionality(
           textDirection: TextDirection.rtl,
           child: Column(
             children: [
-              // ── Back Button Row ──
+              // Back button + title
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: GestureDetector(
-                    onTap: () => Navigator.pop(context),
-                    child: Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(12),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withOpacity(0.06),
-                            blurRadius: 10,
-                            offset: const Offset(0, 2),
-                          ),
-                        ],
-                      ),
-                      child: const Icon(
-                        Icons.arrow_forward_ios_rounded,
-                        color: AppColors.textDark,
-                        size: 16,
-                      ),
-                    ),
-                  ),
+                padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
+                child: Row(
+                  children: [
+                    const AuthBackButton(),
+                    const SizedBox(width: 12),
+                    const Text('كود التحقق', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: AuthColors.ink)),
+                  ],
                 ),
               ),
-
               Expanded(
-                child: LayoutBuilder(
-                  builder: (context, constraints) => SingleChildScrollView(
-                    physics: const ClampingScrollPhysics(),
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(minHeight: constraints.maxHeight),
-                      child: IntrinsicHeight(
-                        child: Padding(
+                child: SingleChildScrollView(
                   padding: const EdgeInsets.symmetric(horizontal: 24),
                   child: Column(
-                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                     children: [
-                      // ── Top Section: Icon + Text ──
-                      Column(
-                        children: [
-                          // Compact shield icon
-                          Container(
-                                padding: EdgeInsets.all(isSmallScreen ? 16 : 20),
-                                decoration: BoxDecoration(
-                                  gradient: LinearGradient(
-                                    colors: [
-                                      AppColors.primary.withOpacity(0.12),
-                                      AppColors.primaryLight.withOpacity(0.06),
-                                    ],
-                                    begin: Alignment.topLeft,
-                                    end: Alignment.bottomRight,
-                                  ),
-                                  shape: BoxShape.circle,
-                                ),
-                                child: Container(
-                                  padding: EdgeInsets.all(isSmallScreen ? 14 : 18),
-                                  decoration: BoxDecoration(
-                                    color: Colors.white,
-                                    shape: BoxShape.circle,
-                                    boxShadow: [
-                                      BoxShadow(
-                                        color: AppColors.primaryShadow,
-                                        blurRadius: 20,
-                                        spreadRadius: 2,
-                                        offset: const Offset(0, 6),
-                                      ),
-                                    ],
-                                  ),
-                                  child: Container(
-                                    width: isSmallScreen ? 42 : 54,
-                                    height: isSmallScreen ? 42 : 54,
-                                    decoration: BoxDecoration(
-                                      gradient: AppColors.primaryGradient,
-                                      shape: BoxShape.circle,
-                                    ),
-                                    child: Icon(
-                                      Icons.shield_rounded,
-                                      size: isSmallScreen ? 28 : 34,
-                                      color: Colors.white,
-                                    ),
-                                  ),
-                                ),
-                              )
-                              .animate()
-                              .scale(curve: Curves.elasticOut, duration: 900.ms)
-                              .then()
-                              .shimmer(
-                                duration: 2.5.seconds,
-                                color: AppColors.primaryLight.withOpacity(0.3),
-                              ),
-
-                          SizedBox(height: isSmallScreen ? 14 : 20),
-
-                          // Title
-                          Text(
-                            'التحقق من الرقم',
-                            style: TextStyle(
-                              fontSize: isSmallScreen ? 24 : 28,
-                              fontWeight: FontWeight.bold,
-                              color: AppColors.textDark,
-                              letterSpacing: 0.5,
-                            ),
-                          )
-                              .animate()
-                              .fadeIn(delay: 200.ms, duration: 600.ms)
-                              .slideY(begin: 0.2, end: 0),
-
-                          SizedBox(height: isSmallScreen ? 6 : 10),
-
-                          Text(
-                            'تم إرسال الكود إلى',
-                            style: TextStyle(
-                              fontSize: 14,
-                              color: AppColors.textLight.withOpacity(0.8),
-                            ),
-                          )
-                              .animate()
-                              .fadeIn(delay: 350.ms, duration: 600.ms),
-
-                          const SizedBox(height: 8),
-
-                          // Phone Number Pill
-                          Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 18,
-                                  vertical: 8,
-                                ),
-                                decoration: BoxDecoration(
-                                  gradient: LinearGradient(
-                                    colors: [
-                                      AppColors.primary.withOpacity(0.08),
-                                      AppColors.primaryLight.withOpacity(0.04),
-                                    ],
-                                  ),
-                                  borderRadius: BorderRadius.circular(25),
-                                  border: Border.all(
-                                    color: AppColors.primary.withOpacity(0.2),
-                                    width: 1.5,
-                                  ),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      Icons.phone_android_rounded,
-                                      color: AppColors.primary,
-                                      size: 18,
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Text(
-                                      widget.phoneNumber.length >= 11
-                                          ? widget.phoneNumber.replaceRange(
-                                              7, 11, '****')
-                                          : widget.phoneNumber,
-                                      style: const TextStyle(
-                                        fontSize: 16,
-                                        fontWeight: FontWeight.bold,
-                                        color: AppColors.textDark,
-                                        letterSpacing: 1.0,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              )
-                              .animate()
-                              .fadeIn(delay: 500.ms, duration: 600.ms)
-                              .scale(
-                                begin: const Offset(0.9, 0.9),
-                                end: const Offset(1, 1),
-                              ),
-                        ],
+                      SizedBox(height: isSmallScreen ? 16 : 28),
+                      Container(
+                        width: 72,
+                        height: 72,
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(24),
+                          boxShadow: AuthColors.softShadow,
+                        ),
+                        child: const Icon(Icons.lock_outline_rounded, color: AuthColors.crimson, size: 32),
+                      ).animate().scale(duration: 500.ms, curve: Curves.easeOutBack, begin: const Offset(0.85, 0.85)),
+                      const SizedBox(height: 20),
+                      const Text(
+                        'أدخل كود التحقق',
+                        style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: AuthColors.ink),
                       ),
-
-                      // ── Middle Section: OTP Input ──
-                      Column(
+                      const SizedBox(height: 4),
+                      Text('أرسلنا كودًا من 6 أرقام إلى', style: TextStyle(fontSize: 14, color: AuthColors.ink60)),
+                      const SizedBox(height: 10),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          Directionality(
+                          Text(
+                            shownPhone,
                             textDirection: TextDirection.ltr,
-                            child: PinCodeTextField(
-                              appContext: context,
-                              length: 6,
-                              controller: _otpController,
-                              errorTextDirection: TextDirection.ltr,
-                              animationType: AnimationType.fade,
-                              autoFocus: true,
-                              errorAnimationController: _errorController,
-                              pinTheme: PinTheme(
-                                shape: PinCodeFieldShape.box,
-                                borderRadius: BorderRadius.circular(14),
-                                fieldHeight: isSmallScreen ? 48 : 54,
-                                fieldWidth: isSmallScreen ? 44 : 50,
-                                activeFillColor: Colors.white,
-                                inactiveFillColor: Colors.grey.shade50,
-                                selectedFillColor: Colors.white,
-                                activeColor: AppColors.primary,
-                                inactiveColor: Colors.grey.shade200,
-                                selectedColor: AppColors.primary,
-                                borderWidth: 1.5,
+                            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: AuthColors.ink, letterSpacing: 0.8),
+                          ),
+                          const SizedBox(width: 8),
+                          GestureDetector(
+                            onTap: () => Navigator.pop(context),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: AuthColors.crimson.withOpacity(0.05),
+                                borderRadius: BorderRadius.circular(99),
                               ),
-                              enableActiveFill: true,
-                              keyboardType: TextInputType.number,
-                              onCompleted: (v) {},
+                              child: const Text('تعديل', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AuthColors.crimson)),
                             ),
-                          ).animate().slideX(begin: 0.1, duration: 500.ms),
+                          ),
                         ],
                       ),
+                      SizedBox(height: isSmallScreen ? 20 : 28),
 
-                      // ── Bottom Section: Timer + Resend + Button ──
-                      Column(
-                        children: [
-                          // Timer Pill
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 20,
-                              vertical: 8,
-                            ),
-                            decoration: BoxDecoration(
-                              color: Colors.grey.shade100,
-                              borderRadius: BorderRadius.circular(30),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Icon(
-                                  Icons.access_time_rounded,
-                                  size: 16,
-                                  color: AppColors.textLight,
-                                ),
-                                const SizedBox(width: 6),
-                                Text(
-                                  timerText,
-                                  style: const TextStyle(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.bold,
-                                    color: AppColors.textDark,
+                      // 6-digit code
+                      Directionality(
+                        textDirection: TextDirection.ltr,
+                        child: PinCodeTextField(
+                          appContext: context,
+                          length: 6,
+                          controller: _otpController,
+                          errorTextDirection: TextDirection.ltr,
+                          animationType: AnimationType.fade,
+                          autoFocus: true,
+                          errorAnimationController: _errorController,
+                          cursorColor: AuthColors.crimson,
+                          textStyle: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: AuthColors.ink),
+                          pinTheme: PinTheme(
+                            shape: PinCodeFieldShape.box,
+                            borderRadius: BorderRadius.circular(14),
+                            fieldHeight: isSmallScreen ? 50 : 56,
+                            fieldWidth: isSmallScreen ? 44 : 48,
+                            activeFillColor: Colors.white,
+                            inactiveFillColor: Colors.white,
+                            selectedFillColor: Colors.white,
+                            activeColor: AuthColors.crimson.withOpacity(0.35),
+                            inactiveColor: AuthColors.line,
+                            selectedColor: AuthColors.crimson,
+                            borderWidth: 1.5,
+                          ),
+                          enableActiveFill: true,
+                          keyboardType: TextInputType.number,
+                          onCompleted: (v) {},
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+
+                      // Resend: countdown, then a link
+                      _start > 0
+                          ? Text.rich(
+                              TextSpan(
+                                text: 'إعادة إرسال الكود بعد ',
+                                style: TextStyle(fontSize: 13, color: AuthColors.ink60),
+                                children: [
+                                  TextSpan(
+                                    text: timerText,
+                                    style: const TextStyle(fontWeight: FontWeight.w800, color: AuthColors.ink),
                                   ),
-                                ),
-                              ],
-                            ),
-                          ),
-
-                          const SizedBox(height: 10),
-
-                          // Resend
-                          TextButton(
-                            onPressed: _start == 0 ? () => startTimer() : null,
-                            style: TextButton.styleFrom(
-                              padding: EdgeInsets.zero,
-                              minimumSize: const Size(0, 32),
-                            ),
-                            child: Text(
-                              'لم يصلك الكود؟ إعادة الإرسال',
-                              style: TextStyle(
-                                fontSize: 13,
-                                color: _start == 0
-                                    ? AppColors.primary
-                                    : Colors.grey,
-                                fontWeight: FontWeight.bold,
-                                decoration: TextDecoration.underline,
+                                ],
+                              ),
+                            )
+                          : TextButton(
+                              onPressed: () => startTimer(),
+                              child: const Text(
+                                'إعادة إرسال الكود',
+                                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: AuthColors.crimson),
                               ),
                             ),
-                          ),
-
-                          SizedBox(height: isSmallScreen ? 12 : 20),
-
-                          // Confirm Button
-                          CustomButton(
-                            text: 'تأكيد الرمز',
-                            onPressed: _verifyOtp,
-                            isLoading: _isLoading,
-                          ),
-
-                          SizedBox(height: isSmallScreen ? 8 : 14),
-
-                          const Text(
-                            'SECURE VERIFICATION SYSTEM',
-                            style: TextStyle(
-                              fontSize: 10,
-                              color: Colors.grey,
-                              letterSpacing: 1.5,
-                            ),
-                          ),
-                        ],
+                      SizedBox(height: isSmallScreen ? 24 : 32),
+                      AuthPrimaryButton(
+                        text: 'تأكيد',
+                        icon: Icons.check_rounded,
+                        onPressed: _verifyOtp,
+                        isLoading: _isLoading,
                       ),
+                      const SizedBox(height: 24),
                     ],
-                  ),
-                ),
-                      ),
-                    ),
                   ),
                 ),
               ),

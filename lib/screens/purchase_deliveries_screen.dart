@@ -102,14 +102,24 @@ class _PurchaseDeliveriesScreenState extends State<PurchaseDeliveriesScreen> {
       _itemCodeController.text = code;
     });
 
-    final response = await _apiService.getInfoItem(code.trim());
+    final Map<String, dynamic> response;
+    if (_selectedInvoice?['id'] != null) {
+      response = await _apiService.getPurchaseItemInfo(
+        itemCode: code.trim(),
+        invoiceId: _selectedInvoice!['id'],
+      );
+    } else {
+      response = await _apiService.getInfoItem(
+        code.trim(),
+      );
+    }
 
     if (mounted) {
       setState(() {
         _isLoadingItem = false;
         if (response['success']) {
           _itemDetails = response['item'];
-          _qtyController.text = '1'; // Default qty to 1
+          _qtyController.clear(); // Keep received quantity field empty by default
         } else {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
@@ -129,14 +139,9 @@ class _PurchaseDeliveriesScreenState extends State<PurchaseDeliveriesScreen> {
     if (_selectedInvoice == null || _itemDetails == null) return;
 
     final qtyStr = _qtyController.text.trim();
-    if (qtyStr.isEmpty) {
-      _showSnackBar('الرجاء إدخال الكمية المستلمة', isError: true);
-      return;
-    }
-
-    final double? qty = double.tryParse(qtyStr);
-    if (qty == null || qty <= 0) {
-      _showSnackBar('الرجاء إدخال كمية صحيحة أكبر من صفر', isError: true);
+    final double qty = qtyStr.isEmpty ? 0.0 : (double.tryParse(qtyStr) ?? -1.0);
+    if (qty < 0) {
+      _showSnackBar('الرجاء إدخال كمية صحيحة', isError: true);
       return;
     }
 
@@ -579,6 +584,32 @@ class _PurchaseDeliveriesScreenState extends State<PurchaseDeliveriesScreen> {
                   _buildDetailRow('كود الصنف:', _itemDetails!['itemCode'] ?? ''),
                   _buildDetailRow('الاتجاه / الجانب:', _itemDetails!['itemSide'] ?? 'غير محدد'),
                   _buildDetailRow('موقع التخزين الحالي:', _itemDetails!['locationName'] ?? _itemDetails!['location'] ?? 'غير محدد'),
+                  _buildDetailRow(
+                    'الكمية بفاتورة الشراء (المطلوبة):',
+                    '${_itemDetails!['invoiceQty'] ?? 0}',
+                    valueColor: Colors.blue.shade900,
+                  ),
+                  _buildDetailRow(
+                    'إجمالي المستلم من المستخدمين:',
+                    '${_itemDetails!['receivedQty'] ?? 0}',
+                    valueColor: Colors.green.shade800,
+                  ),
+                  Builder(
+                    builder: (context) {
+                      final num invQty = (_itemDetails!['invoiceQty'] as num?) ?? 0;
+                      final num recQty = (_itemDetails!['receivedQty'] as num?) ?? 0;
+                      final num diff = recQty - invQty;
+                      final String diffStr = diff > 0 ? '+$diff' : '$diff';
+                      final Color diffColor = diff > 0
+                          ? Colors.green.shade800
+                          : (diff < 0 ? Colors.red.shade700 : Colors.blue.shade900);
+                      return _buildDetailRow(
+                        'الفارق (المستلم - المطلوب):',
+                        diffStr,
+                        valueColor: diffColor,
+                      );
+                    },
+                  ),
                   const SizedBox(height: 20),
 
                   // Qty Input
@@ -600,6 +631,8 @@ class _PurchaseDeliveriesScreenState extends State<PurchaseDeliveriesScreen> {
                           style: GoogleFonts.cairo(fontSize: 18, fontWeight: FontWeight.bold),
                           textAlign: TextAlign.center,
                           decoration: InputDecoration(
+                            hintText: 'أدخل الكمية المستلمة',
+                            hintStyle: GoogleFonts.cairo(color: Colors.grey, fontSize: 13, fontWeight: FontWeight.normal),
                             filled: true,
                             fillColor: Colors.grey.shade50,
                             contentPadding: const EdgeInsets.symmetric(vertical: 12),
@@ -908,8 +941,9 @@ class _PurchaseDeliveriesScreenState extends State<PurchaseDeliveriesScreen> {
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
               ),
               onPressed: () async {
-                final double? newQty = double.tryParse(editQtyController.text);
-                if (newQty == null || newQty <= 0) {
+                final String qtyStr = editQtyController.text.trim();
+                final double newQty = qtyStr.isEmpty ? 0.0 : (double.tryParse(qtyStr) ?? -1.0);
+                if (newQty < 0) {
                   _showSnackBar('الرجاء إدخال كمية صحيحة', isError: true);
                   return;
                 }
@@ -939,14 +973,21 @@ class _PurchaseDeliveriesScreenState extends State<PurchaseDeliveriesScreen> {
     );
   }
 
-  Widget _buildDetailRow(String label, String value) {
+  Widget _buildDetailRow(String label, String value, {Color? valueColor}) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 8.0),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Text(label, style: GoogleFonts.cairo(color: AppColors.textLight, fontSize: 13)),
-          Text(value, style: GoogleFonts.cairo(color: AppColors.textDark, fontWeight: FontWeight.bold, fontSize: 13)),
+          Text(
+            value,
+            style: GoogleFonts.cairo(
+              color: valueColor ?? AppColors.textDark,
+              fontWeight: FontWeight.bold,
+              fontSize: 13,
+            ),
+          ),
         ],
       ),
     );

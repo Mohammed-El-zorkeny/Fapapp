@@ -154,6 +154,24 @@ class ApiService {
     }
   }
 
+  // Items of a group in every active price list of the customer
+  Future<Map<String, dynamic>> getItemsByGroup(int groupId) async {
+    final url = Uri.parse('$baseUrl/priceList/itemsByGroup?groupId=$groupId');
+    try {
+      final headers = await _authHeaders;
+      final response = await http.get(url, headers: headers);
+      final data = json.decode(utf8.decode(response.bodyBytes));
+      if (response.statusCode == 200 && data['status'] == 'success') {
+        return {'success': true, 'data': data};
+      } else if (response.statusCode == 401) {
+        return {'success': false, 'authError': true};
+      }
+      return {'success': false, 'message': data['messageAr'] ?? 'فشل في تحميل الأصناف'};
+    } catch (e) {
+      return {'success': false, 'message': 'خطأ في الاتصال'};
+    }
+  }
+
   // API 5: Get Customers List
   Future<Map<String, dynamic>> getCustomers() async {
     final url = Uri.parse('$baseUrl/Customers/List');
@@ -432,6 +450,131 @@ class ApiService {
   }
 
   // API 12: Create Request Invoice (New Order)
+  /// Staff user's current permissions and preparation locations (read live from the server).
+  Future<Map<String, dynamic>> getMyLocations() async {
+    final url = Uri.parse('$baseUrl/DeliveryReview/GetMyLocations');
+    try {
+      final headers = await _authHeaders;
+      final response = await http.get(url, headers: headers);
+      final data = json.decode(utf8.decode(response.bodyBytes));
+      if (response.statusCode == 200 && data['status'] == 'success') {
+        return {'success': true, ...Map<String, dynamic>.from(data)};
+      }
+      return {'success': false};
+    } catch (_) {
+      return {'success': false};
+    }
+  }
+
+  // ─────────────── Customer cart saved on the server ───────────────
+
+  /// Saves the full cart snapshot: [{priceListId, itemId, qty}].
+  Future<bool> syncCart(List<Map<String, dynamic>> items) async {
+    final url = Uri.parse('$baseUrl/Transactions/SyncCart');
+    try {
+      final headers = await _authHeaders;
+      final response = await http.post(url, headers: headers, body: json.encode({'items': items}));
+      final data = json.decode(utf8.decode(response.bodyBytes));
+      return response.statusCode == 200 && data['status'] == 'success';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// The cart saved on the server, to restore it in the app.
+  Future<Map<String, dynamic>> getMyCart() async {
+    final url = Uri.parse('$baseUrl/Transactions/GetMyCart');
+    try {
+      final headers = await _authHeaders;
+      final response = await http.get(url, headers: headers);
+      final data = json.decode(utf8.decode(response.bodyBytes));
+      if (response.statusCode == 200 && data['status'] == 'success') {
+        return {'success': true, 'items': data['items'] ?? []};
+      }
+      return {'success': false, 'message': data['messageAr'] ?? 'فشل في جلب السلة'};
+    } catch (e) {
+      return {'success': false, 'message': 'خطأ في الاتصال: $e'};
+    }
+  }
+
+  // ─────────────── Loyalty points ───────────────
+
+  /// Balance, tier, history and redeem requests of the logged-in customer.
+  Future<Map<String, dynamic>> getMyLoyaltyPoints() async {
+    final url = Uri.parse('$baseUrl/Transactions/LoyaltyMyPoints');
+    try {
+      final headers = await _authHeaders;
+      final response = await http.get(url, headers: headers);
+      final data = json.decode(utf8.decode(response.bodyBytes));
+      if (response.statusCode == 200 && data['status'] == 'success') {
+        return {'success': true, 'data': data['data'] ?? {}};
+      }
+      return {'success': false, 'message': data['messageAr'] ?? 'تعذر تحميل النقاط'};
+    } catch (e) {
+      return {'success': false, 'message': 'تعذر الاتصال بالخادم، حاول مرة أخرى'};
+    }
+  }
+
+  /// Asks to redeem [points] for a discount on a next invoice (management approves).
+  Future<Map<String, dynamic>> redeemLoyaltyPoints(int points) async {
+    final url = Uri.parse('$baseUrl/Transactions/LoyaltyRedeem');
+    try {
+      final headers = await _authHeaders;
+      final response = await http.post(url, headers: headers, body: json.encode({'points': points}));
+      final data = json.decode(utf8.decode(response.bodyBytes));
+      return {
+        'success': response.statusCode == 200 && data['status'] == 'success',
+        'message': data['messageAr'] ?? '',
+      };
+    } catch (e) {
+      return {'success': false, 'message': 'تعذر الاتصال بالخادم، حاول مرة أخرى'};
+    }
+  }
+
+  /// Cancels a pending redeem request; the points go back to the balance.
+  Future<Map<String, dynamic>> cancelLoyaltyRequest(int requestId) async {
+    final url = Uri.parse('$baseUrl/Transactions/LoyaltyCancelRequest');
+    try {
+      final headers = await _authHeaders;
+      final response = await http.post(url, headers: headers, body: json.encode({'requestId': requestId}));
+      final data = json.decode(utf8.decode(response.bodyBytes));
+      return {
+        'success': response.statusCode == 200 && data['status'] == 'success',
+        'message': data['messageAr'] ?? '',
+      };
+    } catch (e) {
+      return {'success': false, 'message': 'تعذر الاتصال بالخادم، حاول مرة أخرى'};
+    }
+  }
+
+  /// Records whether sending one price list of the cart as an order succeeded.
+  Future<bool> cartOrderResult({
+    required int priceListId,
+    required bool success,
+    int? requestId,
+    String? orderNumber,
+    String? message,
+  }) async {
+    final url = Uri.parse('$baseUrl/Transactions/CartOrderResult');
+    try {
+      final headers = await _authHeaders;
+      final response = await http.post(
+        url,
+        headers: headers,
+        body: json.encode({
+          'priceListId': priceListId,
+          'success': success,
+          if (requestId != null) 'requestId': requestId,
+          if (orderNumber != null) 'orderNumber': orderNumber,
+          if (message != null) 'message': message,
+        }),
+      );
+      return response.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<Map<String, dynamic>> createRequestInvoice({
     required int priceListId,
     required String notes,
@@ -452,7 +595,8 @@ class ApiService {
 
       final data = json.decode(utf8.decode(response.bodyBytes));
 
-      if (response.statusCode == 200 && data['status'] == 'success') {
+      // The server answers 201 (Created) for a new order
+      if ((response.statusCode == 200 || response.statusCode == 201) && data['status'] == 'success') {
         return {
           'success': true,
           'message': data['messageAr'] ?? 'تم إنشاء الطلب بنجاح',
@@ -675,6 +819,154 @@ class ApiService {
     }
   }
 
+  // ─── Store Return Deliveries APIs ───────────────────────────────────────
+
+  // API: Get Store Return Invoices (Filtered by Date and Optional AutoNumber)
+  Future<Map<String, dynamic>> getStoreReturnInvoices({
+    String? date,
+    String? autoNumber,
+  }) async {
+    final queryParams = <String>[];
+    if (date != null && date.isNotEmpty) {
+      queryParams.add('invDate=$date');
+    }
+    if (autoNumber != null && autoNumber.isNotEmpty) {
+      queryParams.add('autoNumber=${Uri.encodeComponent(autoNumber.trim())}');
+    }
+    final queryString = queryParams.isNotEmpty ? '?${queryParams.join('&')}' : '';
+    final url = Uri.parse('$baseUrl/ReturnInvoice/GetAllReturnInvoices$queryString');
+    
+    try {
+      final headers = await _authHeaders;
+      final response = await http.get(url, headers: headers);
+      final data = json.decode(utf8.decode(response.bodyBytes));
+
+      if (response.statusCode == 200 && data['status'] == 'success') {
+        return {
+          'success': true,
+          'data': List<Map<String, dynamic>>.from(
+              (data['returns'] as List).map((e) => Map<String, dynamic>.from(e))),
+          'total': data['total'] ?? 0,
+        };
+      } else if (response.statusCode == 401) {
+        return {'success': false, 'authError': true, 'message': 'انتهت صلاحية الجلسة'};
+      } else {
+        return {
+          'success': false,
+          'message': data['messageAr'] ?? 'فشل في جلب فواتير المرتجعات',
+        };
+      }
+    } catch (e) {
+      return {'success': false, 'message': 'خطأ في الاتصال: $e'};
+    }
+  }
+
+  // API: Get Store Return Item Details by Item Code
+  Future<Map<String, dynamic>> getStoreReturnItemInfo(
+    String itemCode, {
+    int? returnId,
+  }) async {
+    final queryParams = <String>['itemCode=${Uri.encodeComponent(itemCode)}'];
+    if (returnId != null) {
+      queryParams.add('returnId=$returnId');
+    }
+    final url = Uri.parse(
+      '$baseUrl/ReturnInvoice/GetReturnItemDetails?${queryParams.join('&')}',
+    );
+
+    try {
+      final headers = await _authHeaders;
+      final response = await http.get(url, headers: headers);
+      final data = json.decode(utf8.decode(response.bodyBytes));
+
+      if (response.statusCode == 200 && data['status'] == 'success') {
+        return {
+          'success': true,
+          'item': data['item'],
+        };
+      } else if (response.statusCode == 401) {
+        return {'success': false, 'authError': true, 'message': 'انتهت صلاحية الجلسة'};
+      } else {
+        return {
+          'success': false,
+          'message': data['messageAr'] ?? 'الصنف غير مسجل بالنظام',
+        };
+      }
+    } catch (e) {
+      return {'success': false, 'message': 'خطأ في الاتصال: $e'};
+    }
+  }
+
+  // API: Receive Store Return Item
+  Future<Map<String, dynamic>> receiveStoreReturnItem({
+    required int returnId,
+    required String itemCode,
+    required double qtyReceived,
+  }) async {
+    final url = Uri.parse('$baseUrl/ReturnInvoice/ReceiveReturnItem');
+    try {
+      final headers = await _authHeaders;
+      final body = {
+        'returnId': returnId,
+        'itemCode': itemCode,
+        'qtyReceived': qtyReceived,
+      };
+
+      final response = await http.post(
+        url,
+        headers: headers,
+        body: json.encode(body),
+      );
+
+      final data = json.decode(utf8.decode(response.bodyBytes));
+
+      if (response.statusCode == 200 && data['status'] == 'success') {
+        return {
+          'success': true,
+          'message': data['messageAr'] ?? 'تم تسجيل استلام المرتجع بنجاح',
+        };
+      } else if (response.statusCode == 401) {
+        return {'success': false, 'authError': true, 'message': 'انتهت صلاحية الجلسة'};
+      } else {
+        return {
+          'success': false,
+          'message': data['messageAr'] ?? 'فشل في تسجيل الاستلام',
+        };
+      }
+    } catch (e) {
+      return {'success': false, 'message': 'خطأ في الاتصال: $e'};
+    }
+  }
+
+  // API: Get My Received Store Return Items
+  Future<Map<String, dynamic>> getMyStoreReturnDeliveries({int? returnId}) async {
+    final queryParams = returnId != null ? '?returnId=$returnId' : '';
+    final url = Uri.parse('$baseUrl/ReturnInvoice/GetMyReturnDeliveries$queryParams');
+
+    try {
+      final headers = await _authHeaders;
+      final response = await http.get(url, headers: headers);
+      final data = json.decode(utf8.decode(response.bodyBytes));
+
+      if (response.statusCode == 200 && data['status'] == 'success') {
+        return {
+          'success': true,
+          'data': List<Map<String, dynamic>>.from(
+              (data['deliveries'] as List).map((e) => Map<String, dynamic>.from(e))),
+        };
+      } else if (response.statusCode == 401) {
+        return {'success': false, 'authError': true, 'message': 'انتهت صلاحية الجلسة'};
+      } else {
+        return {
+          'success': false,
+          'message': data['messageAr'] ?? 'فشل في جلب استلامات المرتجعات',
+        };
+      }
+    } catch (e) {
+      return {'success': false, 'message': 'خطأ في الاتصال: $e'};
+    }
+  }
+
   // File Download with Progress
   // File Download with Progress & Auth
   Future<String?> downloadFile(
@@ -838,8 +1130,12 @@ class ApiService {
   }
 
   // API 17: Get Info Item
-  Future<Map<String, dynamic>> getInfoItem(String itemCode) async {
-    final url = Uri.parse('$baseUrl/Items/getInfoItem?itemCode=$itemCode');
+  Future<Map<String, dynamic>> getInfoItem(String itemCode, {int? invoiceId}) async {
+    String query = '?itemCode=${Uri.encodeComponent(itemCode)}';
+    if (invoiceId != null) {
+      query += '&invoiceId=$invoiceId';
+    }
+    final url = Uri.parse('$baseUrl/Items/getInfoItem$query');
     try {
       final headers = await _authHeaders;
       final response = await http.get(url, headers: headers);
@@ -1375,6 +1671,36 @@ class ApiService {
     }
   }
 
+  // GET Purchase Item Info with Quantities (invoiceQty, receivedQty, remainingQty)
+  Future<Map<String, dynamic>> getPurchaseItemInfo({
+    required String itemCode,
+    required int invoiceId,
+  }) async {
+    final url = Uri.parse('$baseUrl/PurchaseInvoice/GetItemInfo?itemCode=${Uri.encodeComponent(itemCode)}&invoiceId=$invoiceId');
+    try {
+      final headers = await _authHeaders;
+      final response = await http.get(url, headers: headers);
+      final body = utf8.decode(response.bodyBytes);
+
+      if (response.statusCode == 200) {
+        final data = json.decode(body);
+        if (data['status'] == 'success') {
+          return {'success': true, 'item': data['item']};
+        }
+        return {
+          'success': false,
+          'message': data['messageAr'] ?? 'فشل جلب بيانات الصنف',
+        };
+      } else if (response.statusCode == 401) {
+        return {'success': false, 'authError': true};
+      } else {
+        return {'success': false, 'message': 'الصنف غير موجود أو خطأ بالسيرفر'};
+      }
+    } catch (e) {
+      return {'success': false, 'message': 'خطأ في الاتصال: $e'};
+    }
+  }
+
   // POST Receive Purchase Item Delivery
   Future<Map<String, dynamic>> receivePurchaseItem({
     required int invoiceId,
@@ -1576,6 +1902,83 @@ class ApiService {
     }
   }
 
+  // GET Preparation Invoices By Date and Status (PENDING vs PREPARED)
+  Future<Map<String, dynamic>> getPreparationInvoices({String? deliveryDate, String? status}) async {
+    List<String> params = [];
+    if (deliveryDate != null && deliveryDate.isNotEmpty) {
+      params.add('deliveryDate=${Uri.encodeComponent(deliveryDate)}');
+    }
+    if (status != null && status.isNotEmpty) {
+      params.add('status=${Uri.encodeComponent(status)}');
+    }
+    String query = params.isNotEmpty ? '?${params.join('&')}' : '';
+    final url = Uri.parse('$baseUrl/DeliveryReview/GetPreparationInvoices$query');
+    try {
+      final headers = await _authHeaders;
+      final response = await http.get(url, headers: headers);
+      final body = utf8.decode(response.bodyBytes);
+      final data = json.decode(body);
+      if (response.statusCode == 200) {
+        return {'success': data['status'] == 'success', 'data': data['invoices'] ?? []};
+      } else {
+        return {'success': false, 'message': data['messageAr'] ?? 'فشل في تحميل فواتير التجهيز'};
+      }
+    } catch (e) {
+      return {'success': false, 'message': 'خطأ في الاتصال: $e'};
+    }
+  }
+
+  // GET Drivers List
+  Future<Map<String, dynamic>> getDrivers() async {
+    final url = Uri.parse('$baseUrl/DeliveryReview/GetDrivers');
+    try {
+      final headers = await _authHeaders;
+      final response = await http.get(url, headers: headers);
+      final body = utf8.decode(response.bodyBytes);
+      final data = json.decode(body);
+      if (response.statusCode == 200) {
+        return {'success': data['status'] == 'success', 'data': data['drivers'] ?? []};
+      } else {
+        return {'success': false, 'message': data['messageAr'] ?? 'فشل في تحميل قائمة السائقين'};
+      }
+    } catch (e) {
+      return {'success': false, 'message': 'خطأ في الاتصال: $e'};
+    }
+  }
+
+  // POST Complete Order Preparation (save cart number & mark prepared)
+  Future<Map<String, dynamic>> completeOrderPreparation({
+    required int invoiceId,
+    required String cartNumber,
+    List<Map<String, dynamic>>? items,
+  }) async {
+    final url = Uri.parse('$baseUrl/DeliveryReview/CompletePreparation');
+    try {
+      final headers = await _authHeaders;
+      final Map<String, dynamic> requestBody = {
+        'invoiceId': invoiceId,
+        'cartNumber': cartNumber,
+      };
+      if (items != null && items.isNotEmpty) {
+        requestBody['items'] = items;
+      }
+      final response = await http.post(
+        url,
+        headers: headers,
+        body: json.encode(requestBody),
+      );
+      final body = utf8.decode(response.bodyBytes);
+      final data = json.decode(body);
+      if (response.statusCode == 200 && data['status'] == 'success') {
+        return {'success': true, 'message': data['messageAr'] ?? 'تم إتمام التجهيز بنجاح'};
+      } else {
+        return {'success': false, 'message': data['messageAr'] ?? 'فشل في إتمام التجهيز'};
+      }
+    } catch (e) {
+      return {'success': false, 'message': 'خطأ في الاتصال: $e'};
+    }
+  }
+
   // GET Delivery Invoices By Date
   Future<Map<String, dynamic>> getInvoicesByDate({String? deliveryDate}) async {
     String query = '';
@@ -1724,9 +2127,12 @@ class ApiService {
     }
   }
 
-  // GET Invoice Details for Review
-  Future<Map<String, dynamic>> getInvoiceDetails(int invoiceId) async {
-    final url = Uri.parse('$baseUrl/DeliveryReview/GetInvoiceDetails?invoiceId=$invoiceId');
+  // GET Invoice Details. preparedOnly: return only the items already prepared (review / delivery)
+  // forPreparation: only the items of the user's own locations (DBS_STOCK_USER_LOCATIONS)
+  Future<Map<String, dynamic>> getInvoiceDetails(int invoiceId,
+      {bool preparedOnly = false, bool forPreparation = false}) async {
+    final url = Uri.parse('$baseUrl/DeliveryReview/GetInvoiceDetails?invoiceId=$invoiceId'
+        '${preparedOnly ? '&preparedOnly=1' : ''}${forPreparation ? '&forPrep=1' : ''}');
     print('\n==================================================');
     print('🚀 [REQUEST] GET $url');
     try {
@@ -1741,7 +2147,12 @@ class ApiService {
 
       final data = json.decode(body);
       if (response.statusCode == 200) {
-        return {'success': data['status'] == 'success', 'data': data['items'] ?? []};
+        return {
+          'success': data['status'] == 'success',
+          'data': data['items'] ?? [],
+          // items of this invoice that are still being prepared in the warehouse
+          'inPrepCount': int.tryParse((data['inPrepCount'] ?? 0).toString()) ?? 0,
+        };
       } else {
         return {'success': false, 'message': data['messageAr'] ?? 'فشل في تحميل تفاصيل الفاتورة'};
       }
@@ -1752,10 +2163,27 @@ class ApiService {
     }
   }
 
+  // GET invoice header by id (opening an invoice from a notification)
+  Future<Map<String, dynamic>> getInvoiceHeader(int invoiceId) async {
+    final url = Uri.parse('$baseUrl/DeliveryReview/GetInvoiceHeader?invoiceId=$invoiceId');
+    try {
+      final headers = await _authHeaders;
+      final response = await http.get(url, headers: headers);
+      final data = json.decode(utf8.decode(response.bodyBytes));
+      if (response.statusCode == 200 && data['status'] == 'success') {
+        return {'success': true, 'data': data['invoice']};
+      }
+      return {'success': false, 'message': data['messageAr'] ?? 'تعذر فتح الفاتورة'};
+    } catch (e) {
+      return {'success': false, 'message': 'خطأ في الاتصال: $e'};
+    }
+  }
+
   // POST Update Invoice Delivery Details
   Future<Map<String, dynamic>> updateInvoiceDelivery({
     required int invoiceId,
     int? salesmanDeliveryId,
+    int? driverId,
     required String deliveryStatus,
     String? deliveryNotes,
   }) async {
@@ -1768,6 +2196,7 @@ class ApiService {
         body: json.encode({
           'invoiceId': invoiceId,
           'salesmanDeliveryId': salesmanDeliveryId,
+          'driverId': driverId,
           'deliveryStatus': deliveryStatus,
           'deliveryNotes': deliveryNotes ?? '',
         }),
@@ -1816,11 +2245,12 @@ class ApiService {
     }
   }
 
-  // POST Save Item Quantity Count
+  // POST Save Item Quantity Count & Review Status
   Future<Map<String, dynamic>> saveInvoiceItemCount({
     required int invoiceId,
     required int detailId,
     required double qtyCounted,
+    String? reviewStatus,
     String? notes,
   }) async {
     final url = Uri.parse('$baseUrl/DeliveryReview/SaveItemCount');
@@ -1828,6 +2258,7 @@ class ApiService {
       'invoiceId': invoiceId,
       'detailId': detailId,
       'qtyCounted': qtyCounted,
+      if (reviewStatus != null && reviewStatus.isNotEmpty) 'reviewStatus': reviewStatus,
       'notes': notes,
     };
 

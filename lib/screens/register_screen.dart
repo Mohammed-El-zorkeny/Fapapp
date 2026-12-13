@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
-import '../utils/app_colors.dart';
-import '../widgets/custom_button.dart';
+import '../utils/auth_theme.dart';
 import 'success_screen.dart';
 
 class RegisterScreen extends StatefulWidget {
@@ -18,224 +17,107 @@ class _RegisterScreenState extends State<RegisterScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: AppColors.background,
+      backgroundColor: AuthColors.background,
       body: SafeArea(
         child: Directionality(
           textDirection: TextDirection.rtl,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 24.0),
-            child: Column(
-              children: [
-                const SizedBox(height: 60),
-
-                // Header (Logo or placeholder relative to design)
-                Center(
-                  child: Container(
-                    width: 100,
-                    height: 100,
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(20),
-                      boxShadow: [
-                        BoxShadow(
-                          color: AppColors.shadowLight,
-                          blurRadius: 20,
-                          offset: const Offset(0, 10),
-                        ),
-                      ],
-                    ),
-                    child: Center(
-                      child: Icon(
-                        Icons.change_history,
-                        size: 50,
-                        color: AppColors.primary,
-                      ),
-                    ),
-                  ),
-                ),
-
-                const SizedBox(height: 30),
-
-                const Text(
-                  'إنشاء حساب جديد',
-                  style: TextStyle(
-                    fontSize: 26,
-                    fontWeight: FontWeight.bold,
-                    color: AppColors.textDark,
-                  ),
-                ),
-
-                const SizedBox(height: 8),
-
-                const Text(
-                  'أهلاً بك! يرجى ملء البيانات التالية',
-                  style: TextStyle(fontSize: 14, color: AppColors.textLight),
-                ),
-
-                const SizedBox(height: 40),
-
-                // Form
-                _buildInputLabel('الاسم بالكامل'),
-                _buildTextField(
-                  controller: _nameController,
-                  hint: 'محمد أحمد علي',
-                  icon: Icons.person_outline,
-                ),
-
-                const SizedBox(height: 24),
-
-                _buildInputLabel('رقم الهاتف'),
-                _buildTextField(
-                  controller: _phoneController,
-                  hint: 'ادخل رقم هاتفك',
-                  icon: Icons.phone_android_outlined,
-                  keyboardType: TextInputType.phone,
-                ),
-
-                const SizedBox(height: 24),
-
-                _buildInputLabel('المحافظة'),
-                _buildDropdownField(),
-
-                const SizedBox(height: 40),
-
-                CustomButton(
-                  text: 'إنشاء الحساب',
-                  onPressed: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (c) => const SuccessScreen()),
-                  ),
-                ),
-
-                const SizedBox(height: 40),
-
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    const Text(
-                      'لديك حساب بالفعل؟ ',
-                      style: TextStyle(color: AppColors.textLight),
-                    ),
-                    GestureDetector(
-                      onTap: () => Navigator.pop(context),
-                      child: const Text(
-                        'تسجيل الدخول',
-                        style: TextStyle(
-                          color: AppColors.primary,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
+          child: Column(
+            children: [
+              // Back button + title
+              Padding(
+                padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
+                child: Row(
+                  children: const [
+                    AuthBackButton(),
+                    SizedBox(width: 12),
+                    Text('إنشاء حساب', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: AuthColors.ink)),
                   ],
                 ),
+              ),
+              Expanded(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.symmetric(horizontal: 24),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const SizedBox(height: 20),
+                      const Text(
+                        'انضم إلينا',
+                        style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: AuthColors.ink),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'املأ بياناتك وسنتواصل معك لتفعيل حسابك',
+                        style: TextStyle(fontSize: 14, color: AuthColors.ink60),
+                      ),
+                      const SizedBox(height: 28),
 
-                const SizedBox(height: 40),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+                      const AuthLabel('اسم العميل أو المنشأة'),
+                      TextFormField(
+                        controller: _nameController,
+                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: AuthColors.ink),
+                        decoration: authInputDecoration(hint: 'محمد أحمد علي', icon: Icons.person_outline),
+                      ),
+                      const SizedBox(height: 16),
 
-  Widget _buildInputLabel(String label) {
-    return Align(
-      alignment: Alignment.centerRight,
-      child: Padding(
-        padding: const EdgeInsets.only(bottom: 8.0, right: 4.0),
-        child: Text(
-          label,
-          style: const TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.bold,
-            color: AppColors.textDark,
-          ),
-        ),
-      ),
-    );
-  }
+                      const AuthLabel('رقم الهاتف'),
+                      TextFormField(
+                        controller: _phoneController,
+                        keyboardType: TextInputType.phone,
+                        textDirection: TextDirection.ltr,
+                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AuthColors.ink, letterSpacing: 0.5),
+                        decoration: authInputDecoration(hint: 'ادخل رقم هاتفك', icon: Icons.phone_android_outlined),
+                      ),
+                      const SizedBox(height: 16),
 
-  Widget _buildTextField({
-    required TextEditingController controller,
-    required String hint,
-    required IconData icon,
-    TextInputType keyboardType = TextInputType.text,
-  }) {
-    return Container(
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(15),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.04),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: TextFormField(
-        controller: controller,
-        keyboardType: keyboardType,
-        style: const TextStyle(fontSize: 16),
-        decoration: InputDecoration(
-          hintText: hint,
-          hintStyle: TextStyle(color: Colors.grey.shade300),
-          suffixIcon: Icon(icon, color: AppColors.primaryLight, size: 22),
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(15),
-            borderSide: BorderSide(color: Colors.grey.shade100),
-          ),
-          enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(15),
-            borderSide: BorderSide(color: Colors.grey.shade100),
-          ),
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 20,
-            vertical: 18,
-          ),
-        ),
-      ),
-    );
-  }
+                      const AuthLabel('المحافظة'),
+                      DropdownButtonFormField<String>(
+                        value: _selectedCity,
+                        icon: Icon(Icons.keyboard_arrow_down_rounded, color: AuthColors.ink40),
+                        borderRadius: BorderRadius.circular(16),
+                        dropdownColor: Colors.white,
+                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AuthColors.ink),
+                        items: ['القاهرة', 'الجيزة', 'الإسكندرية']
+                            .map((city) => DropdownMenuItem(value: city, child: Text(city)))
+                            .toList(),
+                        onChanged: (val) => setState(() => _selectedCity = val),
+                        decoration: authInputDecoration(hint: 'اختر المحافظة').copyWith(
+                          prefixIcon: const Icon(Icons.location_on_outlined, color: AuthColors.crimson, size: 22),
+                        ),
+                      ),
+                      const SizedBox(height: 32),
 
-  Widget _buildDropdownField() {
-    return Container(
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(15),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.04),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: DropdownButtonFormField<String>(
-        value: _selectedCity,
-        items: ['القاهرة', 'الجيزة', 'الإسكندرية']
-            .map((city) => DropdownMenuItem(value: city, child: Text(city)))
-            .toList(),
-        onChanged: (val) => setState(() => _selectedCity = val),
-        decoration: InputDecoration(
-          hintText: 'اختر المحافظة',
-          hintStyle: TextStyle(color: Colors.grey.shade300),
-          suffixIcon: Icon(
-            Icons.location_on_outlined,
-            color: AppColors.primaryLight,
-            size: 22,
-          ),
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(15),
-            borderSide: BorderSide(color: Colors.grey.shade100),
-          ),
-          enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(15),
-            borderSide: BorderSide(color: Colors.grey.shade100),
-          ),
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 20,
-            vertical: 18,
+                      AuthPrimaryButton(
+                        text: 'إنشاء الحساب',
+                        onPressed: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (c) => const SuccessScreen()),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      Center(
+                        child: GestureDetector(
+                          onTap: () => Navigator.pop(context),
+                          child: Text.rich(
+                            TextSpan(
+                              text: 'لديك حساب بالفعل؟ ',
+                              style: TextStyle(fontSize: 13, color: AuthColors.ink60),
+                              children: const [
+                                TextSpan(
+                                  text: 'تسجيل الدخول',
+                                  style: TextStyle(color: AuthColors.crimson, fontWeight: FontWeight.w800),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 32),
+                    ],
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ),

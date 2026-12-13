@@ -160,7 +160,7 @@ class _StockCountScreenState extends State<StockCountScreen> {
         _isLoadingItem = false;
         if (response['success']) {
           _itemDetails = response['item'];
-          _qtyController.text = '1'; // Default qty to 1
+          _qtyController.clear(); // Keep quantity field empty by default
           final String currentLoc = _itemDetails!['locationName'] ?? _itemDetails!['location'] ?? '';
           _locationController.text = currentLoc;
           if (currentLoc.isNotEmpty && _availableLocations.isNotEmpty) {
@@ -200,13 +200,8 @@ class _StockCountScreenState extends State<StockCountScreen> {
     final qtyStr = _qtyController.text.trim();
     final notes = _notesController.text.trim();
 
-    if (qtyStr.isEmpty) {
-      _showSnackBar('الرجاء إدخال الكمية المجرودة', isError: true);
-      return;
-    }
-
-    final double? qty = double.tryParse(qtyStr);
-    if (qty == null || qty < 0) {
+    final double qty = qtyStr.isEmpty ? 0.0 : (double.tryParse(qtyStr) ?? -1.0);
+    if (qty < 0) {
       _showSnackBar('الرجاء إدخال كمية صحيحة', isError: true);
       return;
     }
@@ -380,8 +375,9 @@ class _StockCountScreenState extends State<StockCountScreen> {
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
               ),
               onPressed: () async {
-                final double? newQty = double.tryParse(editQtyController.text);
-                if (newQty == null || newQty < 0) {
+                final textVal = editQtyController.text.trim();
+                final double newQty = textVal.isEmpty ? 0.0 : (double.tryParse(textVal) ?? -1.0);
+                if (newQty < 0) {
                   _showSnackBar('الرجاء إدخال كمية صحيحة', isError: true);
                   return;
                 }
@@ -849,6 +845,8 @@ class _StockCountScreenState extends State<StockCountScreen> {
                               style: GoogleFonts.cairo(fontSize: 18, fontWeight: FontWeight.bold),
                               textAlign: TextAlign.center,
                               decoration: InputDecoration(
+                                hintText: 'أدخل الكمية',
+                                hintStyle: GoogleFonts.cairo(color: Colors.grey, fontSize: 14, fontWeight: FontWeight.normal),
                                 filled: true,
                                 fillColor: Colors.grey.shade50,
                                 contentPadding: const EdgeInsets.symmetric(vertical: 10),

@@ -2,9 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../utils/app_colors.dart';
+import '../utils/auth_theme.dart';
+import '../widgets/brand_widgets.dart';
 import '../utils/cart_provider.dart';
 import '../utils/user_session.dart';
 import '../services/api_service.dart';
+import '../services/cart_sync_service.dart';
 import 'orders_screen.dart';
 
 class CartScreen extends StatefulWidget {
@@ -55,7 +58,7 @@ class _CartScreenState extends State<CartScreen> {
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const CircularProgressIndicator(color: Color(0xFF6366F1)),
+              const CircularProgressIndicator(color: BrandColors.crimson),
               const SizedBox(height: 16),
               Text(
                 'جاري إرسال ${groups.length} ${groups.length == 1 ? 'طلب' : 'طلبات'}...',
@@ -70,6 +73,10 @@ class _CartScreenState extends State<CartScreen> {
 
     List<String> successOrders = [];
     List<String> failedOrders = [];
+    final List<int> sentPriceLists = [];
+
+    // Make sure the server has the latest cart before recording the order results
+    await CartSyncService.instance.flush();
 
     for (final group in groups) {
       final items = group.entries
@@ -86,8 +93,23 @@ class _CartScreenState extends State<CartScreen> {
         final order = result['order'];
         final orderNumber = order?['autoNumber'] ?? order?['autoNumberBra'] ?? '---';
         successOrders.add('${group.priceListName}: #$orderNumber');
+        sentPriceLists.add(group.priceListId);
+        await CartSyncService.instance.reportOrderResult(
+          priceListId: group.priceListId,
+          success: true,
+          requestId: int.tryParse('${order?['id'] ?? ''}'),
+          orderNumber: '$orderNumber',
+        );
       } else {
-        failedOrders.add('${group.priceListName}: ${result['message']}');
+        final String reason = (result['message'] ??
+                (result['authError'] == true ? 'انتهت الجلسة، يرجى تسجيل الدخول مرة أخرى' : 'فشل إرسال الطلب'))
+            .toString();
+        failedOrders.add('${group.priceListName}: $reason');
+        await CartSyncService.instance.reportOrderResult(
+          priceListId: group.priceListId,
+          success: false,
+          message: reason,
+        );
       }
     }
 
@@ -96,10 +118,10 @@ class _CartScreenState extends State<CartScreen> {
     setState(() => _isSendingOrders = false);
 
     // Show results
-    _showResultDialog(successOrders, failedOrders);
+    _showResultDialog(successOrders, failedOrders, sentPriceLists);
   }
 
-  void _showResultDialog(List<String> successes, List<String> failures) {
+  void _showResultDialog(List<String> successes, List<String> failures, List<int> sentPriceLists) {
     final allSuccess = failures.isEmpty;
 
     showDialog(
@@ -136,10 +158,10 @@ class _CartScreenState extends State<CartScreen> {
               ],
               if (failures.isNotEmpty) ...[
                 const SizedBox(height: 8),
-                Text('❌ فشل:', style: GoogleFonts.cairo(color: AppColors.error, fontWeight: FontWeight.bold)),
+                Text('❌ فشل:', style: GoogleFonts.cairo(color: BrandColors.crimson, fontWeight: FontWeight.bold)),
                 ...failures.map((f) => Padding(
                   padding: const EdgeInsets.only(right: 8, top: 4),
-                  child: Text(f, style: GoogleFonts.cairo(fontSize: 12, color: AppColors.error)),
+                  child: Text(f, style: GoogleFonts.cairo(fontSize: 12, color: BrandColors.crimson)),
                 )),
               ],
             ],
@@ -151,7 +173,10 @@ class _CartScreenState extends State<CartScreen> {
                 onPressed: () {
                   Navigator.pop(context);
                   if (successes.isNotEmpty) {
-                    _cart.clearAll();
+                    // Only the price lists that were sent leave the cart; failed ones stay to retry
+                    for (final id in sentPriceLists) {
+                      _cart.clearGroup(id);
+                    }
                     Navigator.of(context).pushAndRemoveUntil(
                       MaterialPageRoute(builder: (_) => const OrdersScreen()),
                       (route) => route.isFirst,
@@ -159,7 +184,7 @@ class _CartScreenState extends State<CartScreen> {
                   }
                 },
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF6366F1),
+                  backgroundColor: BrandColors.crimson,
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                   padding: const EdgeInsets.symmetric(vertical: 14),
                 ),
@@ -182,7 +207,7 @@ class _CartScreenState extends State<CartScreen> {
       builder: (context, _) {
         final allGroups = _cart.groups;
 
-        // Filter groups/items based on search query
+        // Filter groups/items by the search words (each word must match the name or the code)
         final filteredGroups = _searchQuery.isEmpty
             ? allGroups
             : allGroups.map((g) {
@@ -190,12 +215,10 @@ class _CartScreenState extends State<CartScreen> {
                   final name = e.item.nameAr.toLowerCase();
                   final code = e.item.itemCode.toLowerCase();
                   final words = _searchQuery.split(RegExp(r'\s+')).where((w) => w.isNotEmpty);
-                  // كل كلمة لازم تكون موجودة في الاسم أو الكود
                   return words.every((word) => name.contains(word) || code.contains(word));
                 }).toList();
                 if (filteredEntries.isEmpty) return null;
-                final subtotal = filteredEntries.fold(
-                  0.0, (s, e) => s + e.item.price * e.item.quantity);
+                final subtotal = filteredEntries.fold(0.0, (s, e) => s + e.item.price * e.item.quantity);
                 return (
                   priceListId: g.priceListId,
                   priceListName: g.priceListName,
@@ -204,33 +227,61 @@ class _CartScreenState extends State<CartScreen> {
                 );
               }).whereType<({int priceListId, String priceListName, List<CartEntry> entries, double subtotal})>().toList();
 
+        final int groupCount = allGroups.length;
         return Scaffold(
-          backgroundColor: const Color(0xFFF8F9FB),
-          body: Directionality(
-            textDirection: TextDirection.rtl,
-            child: Column(
-              children: [
-                _buildAppBar(allGroups.length),
-                if (allGroups.isNotEmpty) _buildSearchBar(),
-                Expanded(
-                  child: allGroups.isEmpty
-                      ? _buildEmptyCart()
-                      : filteredGroups.isEmpty
-                      ? _buildNoResults()
-                      : ListView(
-                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                          children: [
-                            ...filteredGroups.asMap().entries.map((e) =>
-                              _buildGroupCard(e.value, e.key)
-                            ),
-                            const SizedBox(height: 8),
-                            _buildNotesField(),
-                            const SizedBox(height: 100),
-                          ],
+          backgroundColor: BrandColors.background,
+          body: SafeArea(
+            bottom: false,
+            child: Directionality(
+              textDirection: TextDirection.rtl,
+              child: Column(
+                children: [
+                  BrandHeader(
+                    title: 'سلة المشتريات',
+                    subtitle: groupCount == 0
+                        ? null
+                        : '$groupCount ${groupCount == 1 ? 'كشف' : 'كشوفات'} · ${_cart.totalItemCount} صنف',
+                    actions: [
+                      if (!_cart.isEmpty)
+                        BrandTile(
+                          onTap: _confirmClearAll,
+                          child: const Icon(Icons.delete_outline_rounded, color: BrandColors.crimson, size: 22),
                         ),
-                ),
-                if (allGroups.isNotEmpty) _buildCheckoutBar(allGroups.length),
-              ],
+                    ],
+                  ),
+                  if (groupCount > 0)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                      child: BrandSearchField(controller: _searchController, hint: 'ابحث في السلة بالاسم أو الكود'),
+                    ),
+                  Expanded(
+                    child: groupCount == 0
+                        ? BrandEmpty(
+                            icon: Icons.shopping_cart_outlined,
+                            title: 'السلة فارغة',
+                            subtitle: 'اختر منتجات من الكشوفات لإضافتها',
+                            actionText: 'تصفح الكشوفات',
+                            onAction: () => Navigator.pop(context),
+                          )
+                        : filteredGroups.isEmpty
+                            ? BrandEmpty(
+                                icon: Icons.search_off_rounded,
+                                title: 'لا توجد نتائج',
+                                subtitle: '"$_searchQuery" غير موجود في السلة',
+                                actionText: 'مسح البحث',
+                                onAction: () => _searchController.clear(),
+                              )
+                            : ListView(
+                                padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+                                children: [
+                                  ...filteredGroups.asMap().entries.map((e) => _buildGroupCard(e.value, e.key)),
+                                  _buildNotesField(),
+                                ],
+                              ),
+                  ),
+                  if (groupCount > 0) _buildCheckoutBar(groupCount),
+                ],
+              ),
             ),
           ),
         );
@@ -238,293 +289,98 @@ class _CartScreenState extends State<CartScreen> {
     );
   }
 
-  Widget _buildAppBar(int groupCount) {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(20, 52, 20, 18),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        boxShadow: [
-          BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 10, offset: const Offset(0, 2)),
-        ],
-      ),
-      child: Row(
-        children: [
-          GestureDetector(
-            onTap: () => Navigator.pop(context),
-            child: Container(
-              padding: const EdgeInsets.all(9),
-              decoration: BoxDecoration(
-                color: const Color(0xFFF1F3F6),
-                borderRadius: BorderRadius.circular(11),
-              ),
-              child: const Icon(Icons.arrow_forward_ios, color: Color(0xFF3A3F47), size: 16),
-            ),
-          ),
-          const SizedBox(width: 14),
-          Container(
-            padding: const EdgeInsets.all(9),
-            decoration: BoxDecoration(
-              color: const Color(0xFFEEF2FF),
-              borderRadius: BorderRadius.circular(11),
-            ),
-            child: const Icon(Icons.shopping_cart_rounded, color: Color(0xFF6366F1), size: 20),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'سلة المشتريات',
-                  style: GoogleFonts.cairo(
-                    color: const Color(0xFF1E293B),
-                    fontWeight: FontWeight.bold,
-                    fontSize: 19,
-                  ),
-                ),
-                if (groupCount > 0)
-                  Text(
-                    '$groupCount ${groupCount == 1 ? 'كشف' : 'كشوفات'} — ${_cart.totalItemCount} صنف',
-                    style: GoogleFonts.cairo(color: const Color(0xFF94A3B8), fontSize: 12),
-                  ),
-              ],
-            ),
-          ),
-          if (!_cart.isEmpty)
-            GestureDetector(
-              onTap: () => _confirmClearAll(),
-              child: Container(
-                padding: const EdgeInsets.all(9),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFFEF2F2),
-                  borderRadius: BorderRadius.circular(11),
-                ),
-                child: const Icon(Icons.delete_sweep_rounded, color: Color(0xFFEF4444), size: 20),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildSearchBar() {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-      child: Container(
-        height: 46,
-        decoration: BoxDecoration(
-          color: const Color(0xFFF1F3F6),
-          borderRadius: BorderRadius.circular(14),
-        ),
-        child: Row(
-          children: [
-            const SizedBox(width: 14),
-            const Icon(Icons.search_rounded, color: Color(0xFF94A3B8), size: 20),
-            const SizedBox(width: 8),
-            Expanded(
-              child: TextField(
-                controller: _searchController,
-                style: GoogleFonts.cairo(fontSize: 14, color: const Color(0xFF1E293B)),
-                decoration: InputDecoration(
-                  hintText: 'ابحث في السلة بالاسم أو الكود...',
-                  hintStyle: GoogleFonts.cairo(color: const Color(0xFFB0B8C4), fontSize: 13),
-                  border: InputBorder.none,
-                  contentPadding: const EdgeInsets.symmetric(vertical: 12),
-                  isDense: true,
-                ),
-              ),
-            ),
-            if (_searchQuery.isNotEmpty)
-              GestureDetector(
-                onTap: () => _searchController.clear(),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  child: Container(
-                    padding: const EdgeInsets.all(3),
-                    decoration: const BoxDecoration(color: Color(0xFFE2E8F0), shape: BoxShape.circle),
-                    child: const Icon(Icons.close, size: 14, color: Color(0xFF64748B)),
-                  ),
-                ),
-              )
-            else
-              const SizedBox(width: 14),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildNoResults() {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          const Icon(Icons.search_off_rounded, size: 60, color: Color(0xFFCBD5E1)),
-          const SizedBox(height: 12),
-          Text('لا توجد نتائج', style: GoogleFonts.cairo(fontSize: 18, fontWeight: FontWeight.bold, color: const Color(0xFF475569))),
-          const SizedBox(height: 6),
-          Text('"$_searchQuery" غير موجود في السلة', style: GoogleFonts.cairo(fontSize: 13, color: const Color(0xFF94A3B8))),
-          const SizedBox(height: 16),
-          GestureDetector(
-            onTap: () => _searchController.clear(),
-            child: Text('مسح البحث', style: GoogleFonts.cairo(color: const Color(0xFF6366F1), fontWeight: FontWeight.bold, decoration: TextDecoration.underline)),
-          ),
-        ],
-      ).animate().fadeIn(duration: 300.ms),
-    );
+  void _changeQty(CartEntry entry, int priceListId, String priceListName, int delta) {
+    final int minQty = entry.item.minQty > 0 ? entry.item.minQty : 1;
+    final int next = entry.item.quantity + delta;
+    if (next < minQty) {
+      _cart.removeItem(priceListId, entry.item.id);
+      return;
+    }
+    entry.item.quantity = next;
+    _cart.addOrUpdate(priceListId, priceListName, entry.item);
   }
 
   Widget _buildGroupCard(
     ({int priceListId, String priceListName, List<CartEntry> entries, double subtotal}) group,
     int index,
   ) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 14),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFE8EBF0)),
-      ),
-      child: Column(
-        children: [
-          // Group Header
-          Container(
-            padding: const EdgeInsets.all(14),
-            decoration: const BoxDecoration(
-              color: Color(0xFFF8FAFC),
-              borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
-            ),
-            child: Row(
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: BrandCard(
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
+        child: Column(
+          children: [
+            Row(
               children: [
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFEEF2FF),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: const Icon(Icons.description_outlined, color: Color(0xFF6366F1), size: 18),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        group.priceListName,
-                        style: GoogleFonts.cairo(color: const Color(0xFF1E293B), fontWeight: FontWeight.bold, fontSize: 14),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      Text(
-                        '${group.entries.length} ${group.entries.length == 1 ? 'صنف' : 'أصناف'}',
-                        style: GoogleFonts.cairo(color: const Color(0xFF94A3B8), fontSize: 11),
-                      ),
-                    ],
-                  ),
-                ),
-                if (UserSession.instance.canViewPrices)
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Text(
-                        formatMoney(group.subtotal),
-                        style: GoogleFonts.cairo(color: const Color(0xFF1E293B), fontWeight: FontWeight.bold, fontSize: 16),
-                      ),
-                      Text('جنيه', style: GoogleFonts.cairo(color: const Color(0xFF94A3B8), fontSize: 11)),
-                    ],
-                  ),
+                const BrandIconBox(Icons.description_outlined, size: 34),
                 const SizedBox(width: 10),
+                Expanded(
+                  child: Text(group.priceListName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5, color: BrandColors.ink)),
+                ),
                 GestureDetector(
                   onTap: () => _confirmClearGroup(group.priceListId, group.priceListName),
-                  child: Container(
-                    padding: const EdgeInsets.all(6),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFFEF2F2),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: const Icon(Icons.close_rounded, color: Color(0xFFEF4444), size: 16),
-                  ),
+                  child: Text('حذف الكشف', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: BrandColors.ink40)),
                 ),
               ],
             ),
-          ),
-          const Divider(height: 1, color: Color(0xFFE8EBF0)),
-          // Items
-          ...group.entries.asMap().entries.map((e) => _buildItemRow(e.value, e.key == group.entries.length - 1, group.priceListId)),
-        ],
+            const SizedBox(height: 4),
+            ...group.entries.map((e) => _buildItemRow(e, group.priceListId, group.priceListName)),
+            if (UserSession.instance.canViewPrices) ...[
+              Divider(height: 16, color: BrandColors.line),
+              Row(
+                children: [
+                  Expanded(child: Text('إجمالي الكشف', style: TextStyle(fontSize: 12, color: BrandColors.ink60))),
+                  Text('${formatMoney(group.subtotal)} ج.م',
+                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: BrandColors.ink)),
+                ],
+              ),
+              const SizedBox(height: 4),
+            ],
+          ],
+        ),
       ),
-    ).animate().fadeIn(delay: (index * 80).ms, duration: 350.ms).slideY(begin: 0.05, end: 0);
+    ).animate().fadeIn(delay: (index * 60).ms, duration: 300.ms);
   }
 
-  Widget _buildItemRow(CartEntry entry, bool isLast, int priceListId) {
+  Widget _buildItemRow(CartEntry entry, int priceListId, String priceListName) {
+    final double line = entry.item.price * entry.item.quantity;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(
-        border: isLast ? null : const Border(bottom: BorderSide(color: Color(0xFFF1F3F6))),
-      ),
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      decoration: BoxDecoration(border: Border(top: BorderSide(color: BrandColors.line))),
       child: Row(
         children: [
-          Container(
-            width: 42,
-            height: 42,
-            decoration: BoxDecoration(
-              color: const Color(0xFFF1F5F9),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Text(
-                  '${entry.item.quantity}',
-                  style: GoogleFonts.cairo(color: const Color(0xFF475569), fontWeight: FontWeight.bold, fontSize: 16),
-                ),
-                Text('قطعة', style: GoogleFonts.cairo(color: const Color(0xFF94A3B8), fontSize: 8)),
-              ],
-            ),
-          ),
-          const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  entry.item.nameAr,
-                  style: GoogleFonts.cairo(color: const Color(0xFF1E293B), fontWeight: FontWeight.w600, fontSize: 13),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                Text(
-                  '#${entry.item.itemCode}',
-                  style: GoogleFonts.cairo(color: const Color(0xFFB0B8C4), fontSize: 11),
+                Text(entry.item.nameAr,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: BrandColors.ink, height: 1.45)),
+                Text.rich(
+                  TextSpan(children: [
+                    TextSpan(text: '#${entry.item.itemCode}'),
+                    if (UserSession.instance.canViewPrices) ...[
+                      TextSpan(text: '  ·  ${formatMoney(entry.item.price)} × ${entry.item.quantity} = '),
+                      TextSpan(
+                        text: formatMoney(line),
+                        style: const TextStyle(color: BrandColors.crimson, fontWeight: FontWeight.w800),
+                      ),
+                    ],
+                  ]),
+                  style: TextStyle(fontSize: 11.5, color: BrandColors.ink60),
                 ),
               ],
             ),
           ),
           const SizedBox(width: 10),
-          if (UserSession.instance.canViewPrices)
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Text(
-                  '${formatMoney(entry.item.price * entry.item.quantity)} ج.م',
-                  style: GoogleFonts.cairo(color: const Color(0xFF1E293B), fontWeight: FontWeight.bold, fontSize: 13),
-                ),
-                Text(
-                  '${formatMoney(entry.item.price)} × ${entry.item.quantity}',
-                  style: GoogleFonts.cairo(color: const Color(0xFFB0B8C4), fontSize: 10),
-                ),
-              ],
-            ),
-          const SizedBox(width: 8),
-          GestureDetector(
-            onTap: () {
-              _cart.removeItem(priceListId, entry.item.id);
-            },
-            child: Container(
-              padding: const EdgeInsets.all(5),
-              decoration: BoxDecoration(color: const Color(0xFFFEF2F2), borderRadius: BorderRadius.circular(8)),
-              child: const Icon(Icons.delete_outline_rounded, color: Color(0xFFEF4444), size: 16),
-            ),
+          BrandStepper(
+            value: entry.item.quantity,
+            onIncrement: () => _changeQty(entry, priceListId, priceListName, 1),
+            onDecrement: () => _changeQty(entry, priceListId, priceListName, -1),
           ),
         ],
       ),
@@ -532,182 +388,59 @@ class _CartScreenState extends State<CartScreen> {
   }
 
   Widget _buildNotesField() {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFE8EBF0)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const Icon(Icons.edit_note_rounded, color: Color(0xFF64748B), size: 20),
-              const SizedBox(width: 8),
-              Text('ملاحظات على الطلبات', style: GoogleFonts.cairo(fontWeight: FontWeight.bold, color: const Color(0xFF1E293B))),
-            ],
-          ),
-          const SizedBox(height: 10),
-          TextField(
-            controller: _notesController,
-            maxLines: 3,
-            style: GoogleFonts.cairo(fontSize: 14),
-            decoration: InputDecoration(
-              hintText: 'أضف ملاحظاتك هنا... (اختياري)',
-              hintStyle: GoogleFonts.cairo(color: const Color(0xFFB0B8C4), fontSize: 13),
-              filled: true,
-              fillColor: const Color(0xFFF8FAFC),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: const BorderSide(color: Color(0xFF6366F1)),
-              ),
-            ),
-          ),
-        ],
+    return TextField(
+      controller: _notesController,
+      maxLines: 3,
+      minLines: 1,
+      style: const TextStyle(fontSize: 14, color: BrandColors.ink),
+      decoration: authInputDecoration(hint: 'ملاحظات على الطلبات (اختياري)').copyWith(
+        prefixIcon: Icon(Icons.edit_note_rounded, color: BrandColors.ink40),
       ),
     );
   }
 
   Widget _buildCheckoutBar(int groupCount) {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 30),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        border: const Border(top: BorderSide(color: Color(0xFFE8EBF0))),
-        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.03), blurRadius: 8, offset: const Offset(0, -2))],
-      ),
+    final bool prices = UserSession.instance.canViewPrices;
+    final String label = groupCount == 1 ? 'إرسال الطلب' : (groupCount == 2 ? 'إرسال الطلبين' : 'إرسال $groupCount طلبات');
+    return BrandBottomPanel(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           Row(
             children: [
-              _buildSummaryChip('الكشوفات', '$groupCount', Icons.description_outlined),
-              const SizedBox(width: 8),
-              _buildSummaryChip('الأصناف', '${_cart.totalItemCount}', Icons.inventory_2_outlined),
-              if (UserSession.instance.canViewPrices) ...[
-                const SizedBox(width: 8),
-                _buildSummaryChip('الإجمالي', '${formatMoney(_cart.grandTotal)} ج', Icons.account_balance_wallet_outlined),
-              ],
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${prices ? 'الإجمالي · ' : ''}$groupCount ${groupCount == 1 ? 'كشف' : 'كشوفات'} · ${_cart.totalItemCount} صنف',
+                      style: TextStyle(fontSize: 12, color: BrandColors.ink60),
+                    ),
+                    if (prices)
+                      Text.rich(
+                        TextSpan(children: [
+                          TextSpan(text: formatMoney(_cart.grandTotal), style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+                          TextSpan(text: '  ج.م', style: TextStyle(fontSize: 12, color: BrandColors.ink60)),
+                        ]),
+                        style: const TextStyle(color: BrandColors.ink),
+                      ),
+                  ],
+                ),
+              ),
+              BrandChip(groupCount == 1 ? 'طلب واحد' : '$groupCount طلبات'),
             ],
           ),
-          const SizedBox(height: 14),
-          SizedBox(
-            width: double.infinity,
-            height: 54,
-            child: ElevatedButton(
-              onPressed: _isSendingOrders ? null : () => _confirmPlaceOrders(groupCount),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.primary,
-                disabledBackgroundColor: const Color(0xFFCBD5E1),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                elevation: 0,
-              ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const Icon(Icons.send_rounded, color: Colors.white, size: 20),
-                  const SizedBox(width: 10),
-                  Text(
-                    UserSession.instance.canViewPrices 
-                      ? 'إرسال $groupCount ${groupCount == 1 ? 'طلب' : 'طلبات'} ← ${formatMoney(_cart.grandTotal)} ج.م'
-                      : 'إرسال $groupCount ${groupCount == 1 ? 'طلب' : 'طلبات'}',
-                    style: GoogleFonts.cairo(
-                      color: Colors.white,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 15,
-                    ),
-                  ),
-                ],
-              ),
-            ),
+          const SizedBox(height: 12),
+          BrandButton(
+            label,
+            icon: Icons.send_rounded,
+            loading: _isSendingOrders,
+            onTap: _isSendingOrders ? null : () => _confirmPlaceOrders(groupCount),
           ),
         ],
       ),
     );
   }
-
-  Widget _buildSummaryChip(String label, String value, IconData icon) {
-    return Expanded(
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 10),
-        decoration: BoxDecoration(
-          color: const Color(0xFFF8FAFC),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: const Color(0xFFE2E8F0)),
-        ),
-        child: Row(
-          children: [
-            Icon(icon, color: const Color(0xFF64748B), size: 14),
-            const SizedBox(width: 4),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(value, style: GoogleFonts.cairo(color: const Color(0xFF1E293B), fontWeight: FontWeight.bold, fontSize: 13)),
-                  Text(label, style: GoogleFonts.cairo(color: const Color(0xFF94A3B8), fontSize: 9)),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildEmptyCart() {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Container(
-            padding: const EdgeInsets.all(24),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF1F5F9),
-              shape: BoxShape.circle,
-            ),
-            child: const Icon(Icons.shopping_cart_outlined, size: 56, color: Color(0xFF94A3B8)),
-          ),
-          const SizedBox(height: 20),
-          Text(
-            'السلة فارغة',
-            style: GoogleFonts.cairo(fontSize: 20, fontWeight: FontWeight.bold, color: const Color(0xFF475569)),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'اختر منتجات من الكشوفات لإضافتها',
-            style: GoogleFonts.cairo(fontSize: 14, color: const Color(0xFF94A3B8)),
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 24),
-          GestureDetector(
-            onTap: () => Navigator.pop(context),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 12),
-              decoration: BoxDecoration(
-                color: const Color(0xFF6366F1),
-                borderRadius: BorderRadius.circular(14),
-              ),
-              child: Text(
-                'تصفح الكشوفات',
-                style: GoogleFonts.cairo(color: Colors.white, fontWeight: FontWeight.bold),
-              ),
-            ),
-          ),
-        ],
-      ).animate().fadeIn(duration: 400.ms).scale(begin: const Offset(0.9, 0.9), end: const Offset(1, 1)),
-    );
-  }
-
   void _confirmPlaceOrders(int count) {
     showModalBottomSheet(
       context: context,
@@ -723,27 +456,27 @@ class _CartScreenState extends State<CartScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Container(width: 40, height: 4, decoration: BoxDecoration(color: const Color(0xFFE2E8F0), borderRadius: BorderRadius.circular(2))),
+              Container(width: 40, height: 4, decoration: BoxDecoration(color: BrandColors.line, borderRadius: BorderRadius.circular(2))),
               const SizedBox(height: 20),
               Container(
                 padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFEEF2FF),
+                  color: BrandColors.crimson08,
                   shape: BoxShape.circle,
                 ),
-                child: const Icon(Icons.send_rounded, color: Color(0xFF6366F1), size: 32),
+                child: const Icon(Icons.send_rounded, color: BrandColors.crimson, size: 32),
               ),
               const SizedBox(height: 14),
               Text(
                 'تأكيد الإرسال',
-                style: GoogleFonts.cairo(fontSize: 18, fontWeight: FontWeight.bold, color: const Color(0xFF1E293B)),
+                style: GoogleFonts.cairo(fontSize: 18, fontWeight: FontWeight.bold, color: BrandColors.ink),
               ),
               const SizedBox(height: 8),
               Text(
                 UserSession.instance.canViewPrices
                   ? 'سيتم إرسال $count ${count == 1 ? 'طلب' : 'طلبات'} بإجمالي ${formatMoney(_cart.grandTotal)} ج.م'
                   : 'سيتم إرسال $count ${count == 1 ? 'طلب' : 'طلبات'}',
-                style: GoogleFonts.cairo(color: const Color(0xFF94A3B8), fontSize: 13),
+                style: GoogleFonts.cairo(color: BrandColors.ink60, fontSize: 13),
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 24),
@@ -757,7 +490,7 @@ class _CartScreenState extends State<CartScreen> {
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                         padding: const EdgeInsets.symmetric(vertical: 14),
                       ),
-                      child: Text('إلغاء', style: GoogleFonts.cairo(color: const Color(0xFF64748B), fontWeight: FontWeight.bold)),
+                      child: Text('إلغاء', style: GoogleFonts.cairo(color: BrandColors.ink60, fontWeight: FontWeight.bold)),
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -769,7 +502,7 @@ class _CartScreenState extends State<CartScreen> {
                         _placeAllOrders();
                       },
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.primary,
+                        backgroundColor: BrandColors.crimson,
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                         padding: const EdgeInsets.symmetric(vertical: 14),
                       ),
@@ -802,7 +535,7 @@ class _CartScreenState extends State<CartScreen> {
                 _cart.clearAll();
                 Navigator.pop(ctx);
               },
-              style: ElevatedButton.styleFrom(backgroundColor: AppColors.error),
+              style: ElevatedButton.styleFrom(backgroundColor: BrandColors.crimson),
               child: Text('مسح الكل', style: GoogleFonts.cairo(color: Colors.white)),
             ),
           ],
@@ -827,7 +560,7 @@ class _CartScreenState extends State<CartScreen> {
                 _cart.clearGroup(priceListId);
                 Navigator.pop(ctx);
               },
-              style: ElevatedButton.styleFrom(backgroundColor: AppColors.error),
+              style: ElevatedButton.styleFrom(backgroundColor: BrandColors.crimson),
               child: Text('حذف', style: GoogleFonts.cairo(color: Colors.white)),
             ),
           ],

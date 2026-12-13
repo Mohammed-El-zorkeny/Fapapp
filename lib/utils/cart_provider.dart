@@ -115,6 +115,30 @@ class CartProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Replaces the whole cart (used to restore the cart saved on the server).
+  void replaceAll(List<CartEntry> entries) {
+    _cart.clear();
+    _priceListNames.clear();
+    for (final e in entries) {
+      if (e.item.quantity <= 0) continue;
+      _priceListNames[e.priceListId] = e.priceListName;
+      _cart.putIfAbsent(e.priceListId, () => {})[e.item.id] = e;
+    }
+    notifyListeners();
+  }
+
+  /// Flat snapshot of the cart, the shape the server expects.
+  List<Map<String, dynamic>> toSyncItems() {
+    final items = <Map<String, dynamic>>[];
+    for (final group in _cart.entries) {
+      for (final entry in group.value.values) {
+        if (entry.item.quantity <= 0) continue;
+        items.add({'priceListId': group.key, 'itemId': entry.item.id, 'qty': entry.item.quantity});
+      }
+    }
+    return items;
+  }
+
   /// Returns all entries for a specific priceList (to sync back to UI)
   Map<int, int> getQuantitiesForList(int priceListId) {
     final group = _cart[priceListId];

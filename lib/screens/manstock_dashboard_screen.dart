@@ -4,6 +4,8 @@ import 'package:google_fonts/google_fonts.dart';
 import '../utils/app_colors.dart';
 import '../services/storage_service.dart';
 import '../utils/user_session.dart';
+import '../services/bot_chat_service.dart';
+import 'bot_chat_screen.dart';
 
 import 'login_screen.dart';
 import 'item_card_screen.dart';
@@ -13,6 +15,8 @@ import 'stock_count_screen.dart';
 import 'user_profile_screen.dart';
 import 'notifications_screen.dart';
 import 'delivery_invoices_list_screen.dart';
+import 'store_return_deliveries_screen.dart';
+import 'order_preparation_screen.dart';
 
 class ManstockDashboardScreen extends StatefulWidget {
   const ManstockDashboardScreen({super.key});
@@ -22,14 +26,42 @@ class ManstockDashboardScreen extends StatefulWidget {
       _ManstockDashboardScreenState();
 }
 
-class _ManstockDashboardScreenState extends State<ManstockDashboardScreen> {
+class _ManstockDashboardScreenState extends State<ManstockDashboardScreen> with WidgetsBindingObserver {
   String _userName = 'مسؤول المخزن';
-  int _notificationCount = 0;
+  final int _notificationCount = 0;
+  bool _assistantAllowed = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadUserData();
+    _refreshPermissions();
+    _checkAssistant();
+  }
+
+  Future<void> _checkAssistant() async {
+    final reply = await BotChatService().access();
+    if (mounted && reply.ok && reply.data['allowed'] == true) {
+      setState(() => _assistantAllowed = true);
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  // Coming back to the app re-reads the permissions (no logout needed)
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _refreshPermissions();
+  }
+
+  Future<void> _refreshPermissions() async {
+    final changed = await UserSession.instance.refreshStaffPermissions();
+    if (changed && mounted) setState(() {});
   }
 
   Future<void> _loadUserData() async {
@@ -45,31 +77,79 @@ class _ManstockDashboardScreenState extends State<ManstockDashboardScreen> {
   Future<void> _logout() async {
     final confirm = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(
-          'تسجيل الخروج',
-          style: GoogleFonts.cairo(fontWeight: FontWeight.bold),
-        ),
-        content: Text(
-          'هل أنت متأكد من تسجيل الخروج؟',
-          style: GoogleFonts.cairo(),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text('إلغاء', style: GoogleFonts.cairo(color: Colors.grey)),
+      builder: (context) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
           ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.red.shade900,
-            ),
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(
-              'تسجيل الخروج',
-              style: GoogleFonts.cairo(color: Colors.white),
+          backgroundColor: Colors.white,
+          title: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: Colors.red.shade50,
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  Icons.logout_rounded,
+                  color: Colors.red.shade700,
+                  size: 24,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Text(
+                'تسجيل الخروج',
+                style: GoogleFonts.cairo(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 18,
+                  color: AppColors.textDark,
+                ),
+              ),
+            ],
+          ),
+          content: Text(
+            'هل أنت متأكد من رغبتك في تسجيل الخروج من منظومة المخازن؟',
+            style: GoogleFonts.cairo(
+              fontSize: 14,
+              color: AppColors.textMedium,
             ),
           ),
-        ],
+          actionsPadding:
+              const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(
+                'إلغاء',
+                style: GoogleFonts.cairo(
+                  color: Colors.grey.shade600,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.primary,
+                elevation: 0,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+              ),
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(
+                'تسجيل الخروج',
+                style: GoogleFonts.cairo(
+                  color: Colors.white,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
 
@@ -86,246 +166,218 @@ class _ManstockDashboardScreenState extends State<ManstockDashboardScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // Collect action items based on permissions
+    final allCards = <_DashboardCardData>[];
+
+    // 1. Stock Count (الجرد)
+    if (UserSession.instance.canStockCount) {
+      allCards.add(
+        _DashboardCardData(
+          title: 'جرد الأصناف',
+          icon: Icons.inventory_2_rounded,
+          gradient: const [Color(0xFFFF9F43), Color(0xFFFF5252)],
+          onTap: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (context) => const StockCountScreen(),
+              ),
+            );
+          },
+        ),
+      );
+    }
+
+    // 2. Item Card (كارت صنف)
+    if (UserSession.instance.canViewItemCard) {
+      allCards.add(
+        _DashboardCardData(
+          title: 'كارت صنف',
+          icon: Icons.qr_code_scanner_rounded,
+          gradient: const [Color(0xFF00ECE6), Color(0xFF0083B0)],
+          onTap: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (context) => const ItemCardScreen(),
+              ),
+            );
+          },
+        ),
+      );
+    }
+
+    // 3. Location Edit (تعديل موقع)
+    if (UserSession.instance.canChangeLocation) {
+      allCards.add(
+        _DashboardCardData(
+          title: 'تعديل موقع',
+          icon: Icons.edit_location_alt_rounded,
+          gradient: const [Color(0xFF7F00FF), Color(0xFFE100FF)],
+          onTap: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (context) => const LocationEditScreen(),
+              ),
+            );
+          },
+        ),
+      );
+    }
+
+    // 4. Purchase Deliveries (استلام المشتريات)
+    if (UserSession.instance.canPurchaseDelivery) {
+      allCards.add(
+        _DashboardCardData(
+          title: 'استلام المشتريات',
+          icon: Icons.local_shipping_rounded,
+          gradient: const [Color(0xFF11998E), Color(0xFF38EF7D)],
+          onTap: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (context) => const PurchaseDeliveriesScreen(),
+              ),
+            );
+          },
+        ),
+      );
+    }
+
+    // 5. Review Invoices (مراجعة الفواتير)
+    if (UserSession.instance.canReviewDeliveryInvoices) {
+      allCards.add(
+        _DashboardCardData(
+          title: 'مراجعة الفواتير',
+          icon: Icons.rate_review_rounded,
+          gradient: const [Color(0xFF2193B0), Color(0xFF6DD5ED)],
+          onTap: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (context) => const DeliveryInvoicesListScreen(),
+              ),
+            );
+          },
+        ),
+      );
+    }
+
+    // 6. Return Deliveries (استلام المرتجعات)
+    if (UserSession.instance.canReturnDelivery) {
+      allCards.add(
+        _DashboardCardData(
+          title: 'استلام المرتجعات',
+          icon: Icons.assignment_return_rounded,
+          gradient: const [Color(0xFFFF416C), Color(0xFFFF4B2B)],
+          onTap: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (context) => const StoreReturnDeliveriesScreen(),
+              ),
+            );
+          },
+        ),
+      );
+    }
+
+    // 7. Order Preparation (التجهيز)
+    if (UserSession.instance.canPrepareOrders) {
+      allCards.add(
+        _DashboardCardData(
+          title: 'التجهيز',
+          icon: Icons.inventory_rounded,
+          gradient: const [Color(0xFF56CCF2), Color(0xFF2F80ED)],
+          onTap: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (context) => const OrderPreparationScreen(),
+              ),
+            );
+          },
+        ),
+      );
+    }
+
+    // Management assistant: only for a user the server has on the assistant's list
+    if (_assistantAllowed) {
+      allCards.add(
+        _DashboardCardData(
+          title: 'المساعد',
+          icon: Icons.auto_awesome_rounded,
+          gradient: const [Color(0xFFE21C34), Color(0xFF500B28)],
+          onTap: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(builder: (context) => const BotChatScreen()),
+            );
+          },
+        ),
+      );
+    }
+
+    // 7. Account (حسابي)
+    allCards.add(
+      _DashboardCardData(
+        title: 'حسابي',
+        icon: Icons.person_rounded,
+        gradient: const [Color(0xFF3A6073), Color(0xFF162839)],
+        onTap: () {
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (context) => const UserProfileScreen(),
+            ),
+          );
+        },
+      ),
+    );
+
+    // 8. Logout (تسجيل الخروج)
+    allCards.add(
+      _DashboardCardData(
+        title: 'تسجيل الخروج',
+        icon: Icons.logout_rounded,
+        gradient: const [Color(0xFFCB2D3E), Color(0xFFEF473A)],
+        onTap: _logout,
+      ),
+    );
+
     return Scaffold(
-      backgroundColor: AppColors.background,
+      backgroundColor: const Color(0xFFF4F6F9),
       body: SafeArea(
+        top: false,
         child: Directionality(
           textDirection: TextDirection.rtl,
           child: Column(
             children: [
-              // Top Navbar
-              _buildTopNavbar(),
+              // Sleek Compact Header
+              _buildHeroHeader(),
 
-              // Main Content
+              // Body Grid with 3 Items Per Row (Fits without scrolling)
               Expanded(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.all(20),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      // Welcome Section
-                      Text(
-                        'مرحباً بك 👋',
-                        style: GoogleFonts.cairo(
-                          fontSize: 28,
-                          fontWeight: FontWeight.bold,
-                          color: AppColors.textDark,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        'اختر العملية المطلوبة',
-                        style: GoogleFonts.cairo(
-                          fontSize: 16,
-                          color: AppColors.textLight,
-                        ),
-                      ),
-
-                      const SizedBox(height: 30),
-
-                      // Main Cards (Rendered Dynamically Based on Permissions in 3 Columns)
-                      ...(() {
-                        final List<Widget> cards = [];
-
-                        // 1. Stock Count (الجرد)
-                        if (UserSession.instance.canStockCount) {
-                          cards.add(
-                            _buildSmallCard(
-                              icon: Icons.inventory_2_rounded,
-                              title: 'جرد الأصناف',
-                              onTap: () {
-                                Navigator.push(
-                                  context,
-                                  MaterialPageRoute(
-                                    builder: (context) =>
-                                        const StockCountScreen(),
-                                  ),
-                                );
-                              },
-                            ),
-                          );
-                        }
-
-                        // 2. Item Card (كارت صنف)
-                        if (UserSession.instance.canViewItemCard) {
-                          cards.add(
-                            _buildSmallCard(
-                              icon: Icons.article_rounded,
-                              title: 'كارت صنف',
-                              onTap: () {
-                                Navigator.push(
-                                  context,
-                                  MaterialPageRoute(
-                                    builder: (context) =>
-                                        const ItemCardScreen(),
-                                  ),
-                                );
-                              },
-                            ),
-                          );
-                        }
-
-                        // 3. Change Location (تعديل موقع)
-                        if (UserSession.instance.canChangeLocation) {
-                          cards.add(
-                            _buildSmallCard(
-                              icon: Icons.edit_location_alt_rounded,
-                              title: 'تعديل موقع',
-                              onTap: () {
-                                Navigator.push(
-                                  context,
-                                  MaterialPageRoute(
-                                    builder: (context) =>
-                                        const LocationEditScreen(),
-                                  ),
-                                );
-                              },
-                            ),
-                          );
-                        }
-
-                        // 4. Purchase Deliveries (استلام المشتريات)
-                        if (UserSession.instance.canPurchaseDelivery) {
-                          cards.add(
-                            _buildSmallCard(
-                              icon: Icons.local_shipping_rounded,
-                              title: 'استلام المشتريات',
-                              onTap: () {
-                                Navigator.push(
-                                  context,
-                                  MaterialPageRoute(
-                                    builder: (context) =>
-                                        const PurchaseDeliveriesScreen(),
-                                  ),
-                                );
-                              },
-                            ),
-                          );
-                        }
-
-                        // 5. Return Deliveries (استلام المرتجعات)
-                        if (UserSession.instance.canReturnDelivery) {
-                          cards.add(
-                            _buildSmallCard(
-                              icon: Icons.assignment_return_rounded,
-                              title: 'استلام المرتجعات',
-                              onTap: () {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                    content: Text(
-                                      'شاشة استلام المرتجعات قيد التطوير',
-                                    ),
-                                  ),
-                                );
-                              },
-                            ),
-                          );
-                        }
-
-                        // 6. Review Delivery Invoices (مراجعة فواتير تسليم)
-                        if (UserSession.instance.canReviewDeliveryInvoices) {
-                          cards.add(
-                            _buildSmallCard(
-                              icon: Icons.rate_review_rounded,
-                              title: 'مراجعة الفواتير',
-                              onTap: () {
-                                Navigator.push(
-                                  context,
-                                  MaterialPageRoute(
-                                    builder: (context) =>
-                                        const DeliveryInvoicesListScreen(),
-                                  ),
-                                );
-                              },
-                            ),
-                          );
-                        }
-
-                        // 7. My Account (حسابي)
-                        cards.add(
-                          _buildSmallCard(
-                            icon: Icons.person_outline,
-                            title: 'حسابي',
-                            onTap: () {
-                              Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (context) =>
-                                      const UserProfileScreen(),
-                                ),
-                              );
-                            },
-                          ),
-                        );
-
-                        // 8. Logout (تسجيل الخروج)
-                        cards.add(
-                          _buildSmallCard(
-                            icon: Icons.logout_rounded,
-                            title: 'تسجيل الخروج',
-                            onTap: _logout,
-                          ),
-                        );
-
-                        // If no screens are authorized
-                        if (cards.isEmpty) {
-                          return [
-                            Container(
-                              width: double.infinity,
-                              padding: const EdgeInsets.all(24),
-                              decoration: BoxDecoration(
-                                color: Colors.amber.shade50,
-                                borderRadius: BorderRadius.circular(20),
-                                border: Border.all(
-                                  color: Colors.amber.shade300,
-                                ),
-                              ),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    Icons.warning_amber_rounded,
-                                    size: 64,
-                                    color: Colors.amber.shade800,
-                                  ),
-                                  const SizedBox(height: 16),
-                                  Text(
-                                    'لا توجد صلاحيات نشطة',
-                                    style: GoogleFonts.cairo(
-                                      fontSize: 18,
-                                      fontWeight: FontWeight.bold,
-                                      color: Colors.amber.shade900,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 8),
-                                  Text(
-                                    'لا تملك صلاحية الوصول لأي من شاشات المخازن حالياً. يرجى مراجعة مدير النظام.',
-                                    textAlign: TextAlign.center,
-                                    style: GoogleFonts.cairo(
-                                      fontSize: 14,
-                                      color: Colors.amber.shade800,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ];
-                        }
-
-                        return [
-                          GridView.count(
-                            shrinkWrap: true,
-                            physics: const NeverScrollableScrollPhysics(),
+                child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+                  child: allCards.isEmpty
+                      ? _buildNoPermissionsBanner()
+                      : GridView.builder(
+                          physics: const BouncingScrollPhysics(),
+                          itemCount: allCards.length,
+                          gridDelegate:
+                              const SliverGridDelegateWithFixedCrossAxisCount(
                             crossAxisCount: 3,
-                            crossAxisSpacing: 12,
-                            mainAxisSpacing: 12,
+                            crossAxisSpacing: 10,
+                            mainAxisSpacing: 10,
                             childAspectRatio: 0.95,
-                            children: cards,
                           ),
-                        ];
-                      })(),
-                    ],
-                  ),
+                          itemBuilder: (context, index) {
+                            return _buildModernCard(allCards[index], index);
+                          },
+                        ),
                 ),
               ),
             ],
@@ -335,190 +387,324 @@ class _ManstockDashboardScreenState extends State<ManstockDashboardScreen> {
     );
   }
 
-  Widget _buildTopNavbar() {
+  Widget _buildHeroHeader() {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
       decoration: BoxDecoration(
-        color: Colors.white,
+        gradient: AppColors.primaryGradient,
+        borderRadius: const BorderRadius.only(
+          bottomLeft: Radius.circular(24),
+          bottomRight: Radius.circular(24),
+        ),
         boxShadow: [
           BoxShadow(
-            color: AppColors.shadowLight,
-            blurRadius: 10,
-            offset: const Offset(0, 2),
+            color: AppColors.primary.withValues(alpha: 0.25),
+            blurRadius: 14,
+            offset: const Offset(0, 6),
           ),
         ],
       ),
-      child: Row(
-        children: [
-          // App Logo/Icon
-          Container(
-            padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(
-              gradient: AppColors.primaryGradient,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: const Icon(
-              Icons.directions_car_rounded,
-              color: Colors.white,
-              size: 24,
-            ),
-          ),
-
-          const SizedBox(width: 12),
-
-          // User Name
-          Expanded(
-            child: GestureDetector(
-              onTap: () {
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (context) => const UserProfileScreen(),
-                  ),
-                );
-              },
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+      child: SafeArea(
+        bottom: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Top Action Bar
+              Row(
                 children: [
-                  Text(
-                    _userName,
-                    style: GoogleFonts.cairo(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                      color: AppColors.textDark,
+                  // User Avatar & Info
+                  GestureDetector(
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (context) => const UserProfileScreen(),
+                        ),
+                      );
+                    },
+                    child: Container(
+                      width: 42,
+                      height: 42,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: Colors.white.withValues(alpha: 0.2),
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.4),
+                          width: 1.5,
+                        ),
+                      ),
+                      child: const Center(
+                        child: Icon(
+                          Icons.warehouse_rounded,
+                          color: Colors.white,
+                          size: 22,
+                        ),
+                      ),
                     ),
                   ),
-                  Text(
-                    'مسؤول مخزن',
-                    style: GoogleFonts.cairo(
-                      fontSize: 12,
-                      color: AppColors.textLight,
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          _userName,
+                          style: GoogleFonts.cairo(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.white,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        Row(
+                          children: [
+                            Container(
+                              width: 7,
+                              height: 7,
+                              decoration: const BoxDecoration(
+                                color: Color(0xFF00FF87),
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                            const SizedBox(width: 5),
+                            Text(
+                              'مسؤول إدارة المخازن',
+                              style: GoogleFonts.cairo(
+                                fontSize: 11,
+                                color: Colors.white.withValues(alpha: 0.85),
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  // Notifications Icon
+                  Stack(
+                    children: [
+                      Container(
+                        width: 38,
+                        height: 38,
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.15),
+                          shape: BoxShape.circle,
+                        ),
+                        child: IconButton(
+                          padding: EdgeInsets.zero,
+                          icon: const Icon(
+                            Icons.notifications_none_rounded,
+                            color: Colors.white,
+                            size: 22,
+                          ),
+                          onPressed: () {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (context) =>
+                                    const NotificationsScreen(),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                      if (_notificationCount > 0)
+                        Positioned(
+                          right: 2,
+                          top: 2,
+                          child: Container(
+                            padding: const EdgeInsets.all(3),
+                            decoration: const BoxDecoration(
+                              color: Color(0xFFFF3E3E),
+                              shape: BoxShape.circle,
+                            ),
+                            constraints: const BoxConstraints(
+                              minWidth: 15,
+                              minHeight: 15,
+                            ),
+                            child: Text(
+                              _notificationCount > 9
+                                  ? '9+'
+                                  : '$_notificationCount',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 8,
+                                fontWeight: FontWeight.bold,
+                              ),
+                              textAlign: TextAlign.center,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(width: 8),
+
+                  // Logout Shortcut
+                  Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.15),
+                      shape: BoxShape.circle,
+                    ),
+                    child: IconButton(
+                      padding: EdgeInsets.zero,
+                      icon: const Icon(
+                        Icons.logout_rounded,
+                        color: Colors.white,
+                        size: 20,
+                      ),
+                      onPressed: _logout,
+                      tooltip: 'تسجيل الخروج',
                     ),
                   ),
                 ],
               ),
-            ),
-          ),
-
-          // Notifications Icon
-          Stack(
-            children: [
-              IconButton(
-                icon: const Icon(
-                  Icons.notifications_outlined,
-                  color: AppColors.textDark,
-                  size: 26,
-                ),
-                onPressed: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (context) => const NotificationsScreen(),
-                    ),
-                  );
-                },
-              ),
-              if (_notificationCount > 0)
-                Positioned(
-                  right: 8,
-                  top: 8,
-                  child: Container(
-                    padding: const EdgeInsets.all(4),
-                    decoration: const BoxDecoration(
-                      color: AppColors.error,
-                      shape: BoxShape.circle,
-                    ),
-                    constraints: const BoxConstraints(
-                      minWidth: 18,
-                      minHeight: 18,
-                    ),
-                    child: Text(
-                      _notificationCount > 9 ? '9+' : '$_notificationCount',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 10,
-                        fontWeight: FontWeight.bold,
-                      ),
-                      textAlign: TextAlign.center,
-                    ),
-                  ),
-                ),
             ],
           ),
+        ),
+      ),
+    );
+  }
 
-          const SizedBox(width: 8),
-
-          // Profile Icon
-          IconButton(
-            icon: const Icon(
-              Icons.logout_rounded,
-              color: AppColors.error,
-              size: 26,
+  Widget _buildModernCard(_DashboardCardData card, int index) {
+    return InkWell(
+      onTap: card.onTap,
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          boxShadow: [
+            BoxShadow(
+              color: card.gradient.first.withValues(alpha: 0.08),
+              blurRadius: 10,
+              offset: const Offset(0, 4),
             ),
-            onPressed: _logout,
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.02),
+              blurRadius: 4,
+              offset: const Offset(0, 1),
+            ),
+          ],
+          border: Border.all(
+            color: card.gradient.first.withValues(alpha: 0.12),
+            width: 1,
+          ),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            // Icon Container
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  colors: card.gradient,
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+                borderRadius: BorderRadius.circular(13),
+                boxShadow: [
+                  BoxShadow(
+                    color: card.gradient.first.withValues(alpha: 0.32),
+                    blurRadius: 8,
+                    offset: const Offset(0, 3),
+                  ),
+                ],
+              ),
+              child: Icon(
+                card.icon,
+                color: Colors.white,
+                size: 22,
+              ),
+            ),
+            const SizedBox(height: 8),
+            // Title Text (No Subtitle)
+            Text(
+              card.title,
+              textAlign: TextAlign.center,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: GoogleFonts.cairo(
+                fontSize: 12,
+                fontWeight: FontWeight.bold,
+                color: AppColors.textDark,
+                height: 1.2,
+              ),
+            ),
+          ],
+        ),
+      ),
+    )
+        .animate()
+        .fadeIn(duration: Duration(milliseconds: 150 + (index * 30)))
+        .scale(
+          begin: const Offset(0.92, 0.92),
+          end: const Offset(1, 1),
+          curve: Curves.easeOutCubic,
+        );
+  }
+
+  Widget _buildNoPermissionsBanner() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        color: Colors.amber.shade50,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: Colors.amber.shade300,
+        ),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            Icons.warning_amber_rounded,
+            size: 56,
+            color: Colors.amber.shade800,
+          ),
+          const SizedBox(height: 14),
+          Text(
+            'لا توجد صلاحيات نشطة',
+            style: GoogleFonts.cairo(
+              fontSize: 18,
+              fontWeight: FontWeight.bold,
+              color: Colors.amber.shade900,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'لا تملك صلاحية الوصول لأي من شاشات عمليات المخازن حالياً. يرجى مراجعة مدير النظام لتحديث الصلاحيات.',
+            textAlign: TextAlign.center,
+            style: GoogleFonts.cairo(
+              fontSize: 13,
+              color: Colors.amber.shade800,
+            ),
           ),
         ],
       ),
     );
   }
+}
 
-  Widget _buildSmallCard({
-    required IconData icon,
-    required String title,
-    required VoidCallback onTap,
-  }) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(16),
-      child:
-          Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 8,
-                  vertical: 12,
-                ),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(16),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withOpacity(0.05),
-                      blurRadius: 10,
-                      offset: const Offset(0, 4),
-                    ),
-                  ],
-                  border: Border.all(color: Colors.grey.shade100),
-                ),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: const BoxDecoration(
-                        color: Colors.red,
-                        shape: BoxShape.circle,
-                      ),
-                      child: Icon(icon, color: Colors.white, size: 20),
-                    ),
-                    const SizedBox(height: 10),
-                    Text(
-                      title,
-                      textAlign: TextAlign.center,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: GoogleFonts.cairo(
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                        color: AppColors.textDark,
-                        height: 1.2,
-                      ),
-                    ),
-                  ],
-                ),
-              )
-              .animate()
-              .fadeIn(duration: 250.ms)
-              .scale(begin: const Offset(0.95, 0.95), end: const Offset(1, 1)),
-    );
-  }
+class _DashboardCardData {
+  final String title;
+  final IconData icon;
+  final List<Color> gradient;
+  final VoidCallback onTap;
+
+  _DashboardCardData({
+    required this.title,
+    required this.icon,
+    required this.gradient,
+    required this.onTap,
+  });
 }

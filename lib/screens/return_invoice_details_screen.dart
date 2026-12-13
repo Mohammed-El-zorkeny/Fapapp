@@ -417,6 +417,35 @@ class _ReturnInvoiceDetailsScreenState
                 color: Colors.orange.shade700,
                 bgColor: Colors.orange.shade50,
               ),
+              if ((item['returnReason'] ?? item['return_reason'] ?? item['notes']) != null &&
+                  (item['returnReason'] ?? item['return_reason'] ?? item['notes']).toString().trim().isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: Colors.orange.shade50,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: Colors.orange.shade200),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.notes_rounded,
+                          size: 14, color: Colors.orange.shade800),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          'سبب المرتجع: ${(item['returnReason'] ?? item['return_reason'] ?? item['notes'])}',
+                          style: GoogleFonts.cairo(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.orange.shade900),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ],
             // ── remaining (in "all" tab only when there's a partial return) ──
             if (type == 'all' && hasReturn && remainingQty > 0) ...[

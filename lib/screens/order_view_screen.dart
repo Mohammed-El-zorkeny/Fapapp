@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
-import 'package:google_fonts/google_fonts.dart';
 import '../services/api_service.dart';
-import '../utils/app_colors.dart';
+import '../utils/auth_theme.dart';
+import '../widgets/brand_widgets.dart';
 import '../models/order_details_model.dart';
 import '../utils/user_session.dart';
 import '../utils/font_size_provider.dart';
@@ -85,49 +85,110 @@ class _OrderViewScreenState extends State<OrderViewScreen> {
     }
   }
 
+  BrandTone _statusTone(String code) {
+    switch (code.toUpperCase()) {
+      case 'NEW':
+        return BrandTone.blue;
+      case 'WAIT':
+      case 'SEND_TO_CLIENT':
+        return BrandTone.warn;
+      case 'ANSWERED_BY_CLIENT':
+      case 'DONE':
+      case 'INVOICED':
+        return BrandTone.ok;
+      default:
+        return BrandTone.crimson;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final info = _orderDetails?.orderInfo;
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
-        backgroundColor: AppColors.background,
-        appBar: AppBar(
-          backgroundColor: Colors.white,
-          foregroundColor: AppColors.textDark,
-          elevation: 0,
-          title: Text(
-            'تفاصيل الطلب',
-            style: GoogleFonts.cairo(fontWeight: FontWeight.bold),
-          ),
-          centerTitle: true,
-        ),
-        body: _isLoading
-            ? const Center(
-                child: CircularProgressIndicator(color: AppColors.primary),
-              )
-            : _orderDetails == null
-            ? const Center(child: Text('لم يتم العثور على بيانات'))
-            : Column(
-                children: [
-                  _buildOrderSummaryCard(),
-                  const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-                    child: Align(
-                      alignment: Alignment.centerRight,
-                      child: Text(
-                        'الأصناف المطلوبة',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                          color: AppColors.textDark,
-                        ),
-                      ),
-                    ),
-                  ),
-                  Expanded(child: _buildItemsList()),
+        backgroundColor: BrandColors.background,
+        body: SafeArea(
+          child: Column(
+            children: [
+              BrandHeader(
+                title: info == null ? 'تفاصيل الطلب' : 'طلب ${info.autoNumberBra}',
+                subtitle: info?.invDate,
+                actions: [
+                  if (info != null && info.statusAr.isNotEmpty) BrandChip(info.statusAr, tone: _statusTone(info.statusCode)),
                 ],
               ),
+              Expanded(
+                child: _isLoading
+                    ? const Center(child: CircularProgressIndicator(color: BrandColors.crimson))
+                    : _orderDetails == null
+                        ? BrandEmpty(
+                            icon: Icons.receipt_long_outlined,
+                            title: 'لم يتم العثور على بيانات',
+                            actionText: 'إعادة المحاولة',
+                            onAction: _loadOrderDetails,
+                          )
+                        : RefreshIndicator(
+                            onRefresh: _loadOrderDetails,
+                            color: BrandColors.crimson,
+                            child: ListView(
+                              physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
+                              padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                              children: [
+                                _buildOrderSummaryCard(),
+                                if (_hasPdf) ...[const SizedBox(height: 12), _buildPdfRow()],
+                                const SizedBox(height: 20),
+                                BrandSection(
+                                  'الأصناف المطلوبة',
+                                  trailing: BrandChip('${_orderDetails!.selectedItems.length}', tone: BrandTone.grey),
+                                ),
+                                const SizedBox(height: 12),
+                                ..._buildItemsList(),
+                              ],
+                            ),
+                          ),
+              ),
+            ],
+          ),
+        ),
         bottomNavigationBar: _buildBottomBar(),
+      ),
+    );
+  }
+
+  bool get _hasPdf {
+    if (_orderDetails == null) return false;
+    final code = _orderDetails!.orderInfo.statusCode.toUpperCase();
+    final pdfUrl = _orderDetails!.orderInfo.urlpdf;
+    return pdfUrl != null && pdfUrl.isNotEmpty && (code == 'WAIT' || code == 'SEND_TO_CLIENT');
+  }
+
+  Widget _buildPdfRow() {
+    final info = _orderDetails!.orderInfo;
+    return BrandCard(
+      padding: const EdgeInsets.all(12),
+      onTap: () => Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (context) => SecurePdfViewer(title: 'فاتورة رقم ${info.autoNumberBra}', filePath: info.urlpdf!),
+        ),
+      ),
+      child: Row(
+        children: [
+          const BrandIconBox(Icons.picture_as_pdf_outlined, size: 40),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('فاتورة رقم ${info.autoNumberBra}',
+                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5, color: BrandColors.ink)),
+                Text('معاينة / تحميل الفاتورة', style: TextStyle(fontSize: 11.5, color: BrandColors.ink60)),
+              ],
+            ),
+          ),
+          Icon(Icons.arrow_back_ios_new_rounded, size: 14, color: BrandColors.ink40),
+        ],
       ),
     );
   }
@@ -135,169 +196,52 @@ class _OrderViewScreenState extends State<OrderViewScreen> {
   Widget? _buildBottomBar() {
     if (_orderDetails == null) return null;
     final statusCode = _orderDetails!.orderInfo.statusCode.toUpperCase();
-    final pdfUrl = _orderDetails!.orderInfo.urlpdf;
-
-    return SafeArea(
-      child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(0.05),
-              blurRadius: 10,
-              offset: const Offset(0, -5),
-            ),
-          ],
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (pdfUrl != null &&
-                pdfUrl.isNotEmpty &&
-                (statusCode == 'WAIT' || statusCode == 'SEND_TO_CLIENT')) ...[
-              ElevatedButton.icon(
-                onPressed: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (context) => SecurePdfViewer(
-                        title:
-                            'فاتورة رقم ${_orderDetails!.orderInfo.autoNumberBra}',
-                        filePath: pdfUrl,
-                      ),
-                    ),
-                  );
-                },
-                icon: const Icon(Icons.picture_as_pdf, color: Colors.white),
-                label: Text(
-                  'معاينة / تحميل الفاتورة',
-                  style: GoogleFonts.cairo(
-                    fontWeight: FontWeight.bold,
-                    color: Colors.white,
-                  ),
-                ),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.blue.shade700,
-                  minimumSize: const Size(double.infinity, 50),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-            ],
-            if (statusCode == 'WAIT' || statusCode == 'SEND_TO_CLIENT')
-              ElevatedButton.icon(
-                onPressed: () =>
-                    _showConfirmOrderDialog(_orderDetails!.orderInfo.orderId),
-                icon: const Icon(
-                  Icons.check_circle_outline,
-                  color: Colors.white,
-                ),
-                label: Text(
-                  'تأكيد الطلب',
-                  style: GoogleFonts.cairo(
-                    fontWeight: FontWeight.bold,
-                    color: Colors.white,
-                  ),
-                ),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.green,
-                  minimumSize: const Size(double.infinity, 50),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                ),
-              ),
-          ],
-        ),
+    if (statusCode != 'WAIT' && statusCode != 'SEND_TO_CLIENT') return null;
+    return BrandBottomPanel(
+      child: BrandButton(
+        'تأكيد الطلب',
+        icon: Icons.check_rounded,
+        onTap: () => _showConfirmOrderDialog(_orderDetails!.orderInfo.orderId),
       ),
     );
   }
-
   void _showConfirmOrderDialog(int orderId) {
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: Column(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: Colors.green.withOpacity(0.1),
-                shape: BoxShape.circle,
-              ),
-              child: const Icon(
-                Icons.check_circle,
-                size: 40,
-                color: Colors.green,
-              ),
-            ),
-            const SizedBox(height: 16),
-            Text(
-              'تأكيد الطلب',
-              style: GoogleFonts.cairo(fontWeight: FontWeight.bold),
+      builder: (context) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+          title: Column(
+            children: const [
+              BrandIconBox(Icons.check_rounded, tone: BrandTone.ok, size: 56),
+              SizedBox(height: 12),
+              Text('تأكيد الطلب', style: TextStyle(fontWeight: FontWeight.w800)),
+            ],
+          ),
+          content: const Text('هل أنت متأكد من رغبتك في تأكيد هذا الطلب؟', textAlign: TextAlign.center),
+          actions: [
+            Row(
+              children: [
+                Expanded(child: BrandButton('إلغاء', secondary: true, small: true, onTap: () => Navigator.pop(context))),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: BrandButton(
+                    'تأكيد',
+                    small: true,
+                    onTap: () {
+                      Navigator.pop(context);
+                      _updateOrderStatus(orderId, 'ANSWERED_BY_CLIENT', 'تم تأكيد الطلب');
+                    },
+                  ),
+                ),
+              ],
             ),
           ],
         ),
-        content: Text(
-          'هل أنت متأكد من رغبتك في تأكيد هذا الطلب؟',
-          textAlign: TextAlign.center,
-          style: GoogleFonts.cairo(),
-        ),
-        actions: [
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton(
-                  onPressed: () => Navigator.pop(context),
-                  style: OutlinedButton.styleFrom(
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                  ),
-                  child: Text(
-                    'إلغاء',
-                    style: GoogleFonts.cairo(fontWeight: FontWeight.bold),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: ElevatedButton(
-                  onPressed: () async {
-                    Navigator.pop(context); // Close dialog
-                    _updateOrderStatus(
-                      orderId,
-                      'ANSWERED_BY_CLIENT',
-                      'تم تأكيد الطلب',
-                    );
-                  },
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.green,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    elevation: 0,
-                  ),
-                  child: Text(
-                    'تأكيد',
-                    style: GoogleFonts.cairo(
-                      color: Colors.white,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
       ),
     );
   }
-
   Future<void> _updateOrderStatus(
     int orderId,
     String status,
@@ -314,7 +258,7 @@ class _OrderViewScreenState extends State<OrderViewScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(result['message'] ?? 'تم التحديث بنجاح'),
-            backgroundColor: Colors.green,
+            backgroundColor: const Color(0xFF2F7D52),
           ),
         );
         _loadOrderDetails();
@@ -323,7 +267,7 @@ class _OrderViewScreenState extends State<OrderViewScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(result['message'] ?? 'فشل التحديث'),
-            backgroundColor: Colors.red,
+            backgroundColor: BrandColors.crimson,
           ),
         );
       }
@@ -332,361 +276,176 @@ class _OrderViewScreenState extends State<OrderViewScreen> {
 
   Widget _buildOrderSummaryCard() {
     final info = _orderDetails!.orderInfo;
-    return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-      padding: const EdgeInsets.all(15),
-      decoration: BoxDecoration(
-        color: AppColors.primary,
-        borderRadius: BorderRadius.circular(15),
-        gradient: AppColors.primaryGradient,
-        boxShadow: [
-          BoxShadow(
-            color: AppColors.primaryShadow,
-            blurRadius: 10,
-            offset: const Offset(0, 3),
-          ),
-        ],
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+    final bool approved = widget.approvedTotal != null && widget.approvedTotal! > 0;
+    final double total = approved ? widget.approvedTotal! : info.orderTotal.toDouble();
+    final int count = _orderDetails!.selectedItems.length;
+
+    return BrandHero(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'طلب: ${info.autoNumberBra}',
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 14,
-                ),
-              ),
-              const SizedBox(height: 5),
-              Text(
-                info.invDate,
-                style: const TextStyle(color: Colors.white70, fontSize: 12),
-              ),
-            ],
-          ),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                decoration: BoxDecoration(
-                  color: Colors.white24,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  info.statusAr,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 11,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 5),
-              if (UserSession.instance.canViewPrices) ...[
-                if (widget.approvedTotal != null && widget.approvedTotal! > 0) ...[
-                  Text(
-                    'الإجمالي المعتمد',
-                    style: const TextStyle(color: Colors.white70, fontSize: 10),
-                  ),
-                  Text(
-                    '${formatMoney(widget.approvedTotal!)} ج.م',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 14,
-                    ),
-                  ),
-                ] else
-                  Text(
-                    '${formatMoney(info.orderTotal)} ج.م',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 14,
-                    ),
-                  ),
-              ],
-            ],
-          ),
+          if (UserSession.instance.canViewPrices) ...[
+            Text(approved ? 'الإجمالي المعتمد' : 'إجمالي الطلب',
+                style: TextStyle(fontSize: 12, color: Colors.white.withOpacity(0.72))),
+            Text.rich(
+              TextSpan(children: [
+                TextSpan(text: brandMoney(total), style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800)),
+                TextSpan(text: '  ج.م', style: TextStyle(fontSize: 13, color: Colors.white.withOpacity(0.75))),
+              ]),
+              style: const TextStyle(color: Colors.white),
+            ),
+            const SizedBox(height: 8),
+          ] else
+            Text('طلب ${info.autoNumberBra}', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: Colors.white)),
+          Text('$count ${count == 1 ? 'صنف' : 'أصناف'} · ${info.invDate}',
+              style: TextStyle(fontSize: 12, color: Colors.white.withOpacity(0.8))),
         ],
       ),
-    ).animate().fadeIn();
+    ).animate().fadeIn(duration: 300.ms);
   }
 
-  Widget _buildItemsList() {
+  List<Widget> _buildItemsList() {
     final items = _orderDetails!.selectedItems;
     if (items.isEmpty) {
-      return const Center(child: Text('لا توجد أصناف'));
+      return [
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 24),
+          child: Text('لا توجد أصناف', textAlign: TextAlign.center, style: TextStyle(color: BrandColors.ink60)),
+        ),
+      ];
     }
-    return ListView.builder(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 5),
-      itemCount: items.length,
-      itemBuilder: (context, index) {
-        final item = items[index];
-        return Container(
-          margin: const EdgeInsets.only(bottom: 12),
-          constraints: const BoxConstraints(minHeight: 85),
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(12),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withOpacity(0.03),
-                blurRadius: 10,
-                offset: const Offset(0, 4),
-              ),
-            ],
-          ),
-          child: Row(
+
+    return List.generate(items.length, (index) {
+      final item = items[index];
+      final num shownQty = item.qtyPlan ?? item.qty;
+      final bool changed = item.qtyPlan != null && item.qtyPlan != item.qty;
+      final String side = (item.itemSide ?? '').trim().toUpperCase();
+
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: BrandCard(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Name and Code (Right side)
-              Expanded(
-                flex: 4,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        item.nameAr,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: GoogleFonts.cairo(
-                          color: AppColors.textDark,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 13 * FontSizeProvider.instance.scale,
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          item.nameAr,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: BrandColors.ink,
+                            fontWeight: FontWeight.w800,
+                            fontSize: 13.5 * FontSizeProvider.instance.scale,
+                            height: 1.45,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        '#${item.itemCode}',
-                        style: GoogleFonts.cairo(
-                          color: Colors.grey,
-                          fontSize: 11,
-                        ),
-                      ),
-                      if (item.notes != null && item.notes!.isNotEmpty) ...[
-                        const SizedBox(height: 4),
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
                           children: [
-                            const Icon(
-                              Icons.note_alt_outlined,
-                              size: 12,
-                              color: Colors.orange,
-                            ),
-                            const SizedBox(width: 4),
-                            Expanded(
-                              child: Text(
-                                item.notes!,
-                                style: GoogleFonts.cairo(
-                                  fontSize: 11,
-                                  color: Colors.orange.shade800,
-                                ),
-                              ),
-                            ),
+                            BrandChip('#${item.itemCode}', tone: BrandTone.grey),
+                            if (side.isNotEmpty) BrandChip(side, tone: BrandTone.blue),
+                            if (changed) const BrandChip('تم التعديل', tone: BrandTone.warn),
                           ],
                         ),
                       ],
-                      // Notes edit button
-                      if (item.dtlId != null)
-                        InkWell(
-                          onTap: () => _showEditNotesDialog(
-                            item.dtlId!,
-                            item.notes ?? '',
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.only(top: 4, bottom: 4),
-                            child: Row(
-                              children: [
-                                const Icon(
-                                  Icons.edit_note,
-                                  size: 14,
-                                  color: AppColors.primary,
-                                ),
-                                const SizedBox(width: 4),
-                                Text(
-                                  'إضافة ملاحظة',
-                                  style: GoogleFonts.cairo(
-                                    fontSize: 11,
-                                    color: AppColors.primary,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-
-              // Direction Column if side exists
-              Container(
-                width: 40,
-                alignment: Alignment.center,
-                child: Text(
-                  (item.itemSide ?? '').toUpperCase(),
-                  style: GoogleFonts.cairo(
-                    color: (item.itemSide ?? '').toUpperCase() == 'L'
-                        ? const Color(0xFFD32F2F)
-                        : const Color(0xFF2196F3),
-                    fontWeight: FontWeight.bold,
-                    fontSize: 16,
-                  ),
-                ),
-              ),
-
-              // Price Section
-              if (UserSession.instance.canViewPrices)
-                Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    Text(
-                      item.price.toStringAsFixed(0),
-                      style: GoogleFonts.cairo(
-                        color: AppColors.textDark,
-                        fontWeight: FontWeight.w600,
-                        fontSize: 14,
-                      ),
                     ),
-                    Text(
-                      'ج.م',
-                      style: GoogleFonts.cairo(fontSize: 10, color: Colors.grey),
-                    ),
-                  ],
-                ),
-
-              const SizedBox(width: 8),
-
-              // Dotted Line
-              CustomPaint(
-                size: const Size(1, 40),
-                painter: DottedLinePainterLocal(),
-              ),
-
-              const SizedBox(width: 4),
-
-              // Quantity (Left side)
-              Container(
-                width: 60,
-                margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                decoration: BoxDecoration(
-                  color: Colors.grey.shade50,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: Colors.grey.shade200),
-                ),
-                child: Center(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
+                  ),
+                  const SizedBox(width: 12),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
                       Text(
-                        '${item.qtyPlan ?? item.qty}',
-                        style: GoogleFonts.cairo(
-                          color: (item.qtyPlan != null && item.qtyPlan != item.qty)
-                              ? Colors.orange
-                              : AppColors.textDark,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 16,
+                        changed ? '$shownQty من ${item.qty}' : '× $shownQty',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 14,
+                          color: changed ? const Color(0xFF9A6408) : BrandColors.ink,
                         ),
                       ),
+                      if (UserSession.instance.canViewPrices)
+                        Text('${brandMoney(item.price)} ج.م', style: TextStyle(fontSize: 11.5, color: BrandColors.ink60)),
                     ],
                   ),
-                ),
+                ],
               ),
+              if (item.notes != null && item.notes!.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                BrandNote(item.notes!, tone: BrandTone.warn, icon: Icons.sticky_note_2_outlined),
+              ],
+              if (item.dtlId != null)
+                GestureDetector(
+                  onTap: () => _showEditNotesDialog(item.dtlId!, item.notes ?? ''),
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.edit_note_rounded, size: 18, color: BrandColors.crimson),
+                        const SizedBox(width: 4),
+                        Text(
+                          (item.notes ?? '').isEmpty ? 'إضافة ملاحظة' : 'تعديل الملاحظة',
+                          style: const TextStyle(fontSize: 12, color: BrandColors.crimson, fontWeight: FontWeight.w800),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
             ],
           ),
-        ).animate().fadeIn().moveY(
-          begin: 10,
-          end: 0,
-          delay: Duration(milliseconds: 50 * index),
-        );
-      },
-    );
+        ),
+      ).animate().fadeIn(delay: (40 * index).ms, duration: 250.ms);
+    });
   }
 
   void _showEditNotesDialog(int dtlId, String currentNotes) {
     final controller = TextEditingController(text: currentNotes);
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: Text(
-          'ملاحظات الصنف',
-          style: GoogleFonts.cairo(fontWeight: FontWeight.bold, fontSize: 16),
+      builder: (context) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+          title: const Text('ملاحظات الصنف', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+          content: TextField(
+            controller: controller,
+            maxLines: 3,
+            decoration: authInputDecoration(hint: 'اكتب ملاحظاتك هنا...', fillColor: BrandColors.background),
+          ),
+          actions: [
+            Row(
+              children: [
+                Expanded(child: BrandButton('إلغاء', secondary: true, small: true, onTap: () => Navigator.pop(context))),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: BrandButton(
+                    'حفظ',
+                    small: true,
+                    onTap: () async {
+                      Navigator.pop(context);
+                      final result = await ApiService().updateItemNotes(dtlId: dtlId, notes: controller.text);
+                      if (!mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(result['message'] ?? (result['success'] == true ? 'تم الحفظ' : 'فشل الحفظ')),
+                          backgroundColor: result['success'] == true ? const Color(0xFF2F7D52) : BrandColors.crimson,
+                        ),
+                      );
+                      if (result['success'] == true) _loadOrderDetails();
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ],
         ),
-        content: TextField(
-          controller: controller,
-          maxLines: 3,
-          decoration: InputDecoration(
-            hintText: 'اكتب ملاحظاتك هنا...',
-            hintStyle: GoogleFonts.cairo(fontSize: 12),
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(
-              'إلغاء',
-              style: GoogleFonts.cairo(
-                color: Colors.grey,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          ),
-          ElevatedButton(
-            onPressed: () async {
-              Navigator.pop(context);
-              // Remove redundant setState(isLoading = true) here as _loadOrderDetails handles it
-              final result = await ApiService().updateItemNotes(
-                dtlId: dtlId,
-                notes: controller.text,
-              );
-              if (mounted) {
-                if (result['success']) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(result['message']),
-                      backgroundColor: Colors.green,
-                    ),
-                  );
-                  _loadOrderDetails();
-                } else {
-                  setState(() => _isLoading = false);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(result['message']),
-                      backgroundColor: Colors.red,
-                    ),
-                  );
-                }
-              }
-            },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.primary,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(8),
-              ),
-            ),
-            child: Text(
-              'حفظ',
-              style: GoogleFonts.cairo(
-                color: Colors.white,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          ),
-        ],
       ),
     );
   }

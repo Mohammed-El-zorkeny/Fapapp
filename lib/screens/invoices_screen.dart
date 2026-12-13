@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
-import 'package:google_fonts/google_fonts.dart';
-import '../utils/app_colors.dart';
+import '../utils/auth_theme.dart';
+import '../widgets/brand_widgets.dart';
 import '../services/api_service.dart';
 import '../utils/user_session.dart';
 import 'invoice_details_screen.dart';
@@ -73,10 +73,8 @@ class _InvoicesScreenState extends State<InvoicesScreen> {
   }
 
   void _openSearchSheet() {
-    // Temp variables to hold changes until user confirms
     DateTime tempStartDate = _startDate;
     DateTime tempEndDate = _endDate;
-    String tempDateType = _dateType;
 
     showModalBottomSheet(
       context: context,
@@ -85,255 +83,74 @@ class _InvoicesScreenState extends State<InvoicesScreen> {
       builder: (context) {
         return StatefulBuilder(
           builder: (context, setSheetState) {
+            Future<void> pick(bool start) async {
+              final picked = await showDatePicker(
+                context: context,
+                initialDate: start ? tempStartDate : tempEndDate,
+                firstDate: DateTime(2020),
+                lastDate: DateTime(DateTime.now().year + 1),
+                locale: const Locale('ar'),
+              );
+              if (picked != null) setSheetState(() => start ? tempStartDate = picked : tempEndDate = picked);
+            }
+
             return Container(
+              padding: EdgeInsets.fromLTRB(20, 12, 20, MediaQuery.of(context).padding.bottom + 20),
               decoration: const BoxDecoration(
                 color: Colors.white,
                 borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-              ),
-              padding: EdgeInsets.only(
-                bottom: MediaQuery.of(context).viewInsets.bottom,
               ),
               child: Directionality(
                 textDirection: TextDirection.rtl,
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    // Handle bar
-                    Container(
-                      margin: const EdgeInsets.only(top: 12),
-                      width: 40,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: Colors.grey.shade300,
-                        borderRadius: BorderRadius.circular(2),
+                    Center(
+                      child: Container(
+                        width: 40,
+                        height: 4,
+                        decoration: BoxDecoration(color: const Color(0xFFE5DEDF), borderRadius: BorderRadius.circular(4)),
                       ),
+                    ),
+                    const SizedBox(height: 16),
+                    const Text('الفترة الزمنية', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: BrandColors.ink)),
+                    const SizedBox(height: 16),
+                    Row(
+                      children: [
+                        Expanded(child: _buildSheetDatePicker(label: 'من تاريخ', value: tempStartDate, onTap: () => pick(true))),
+                        const SizedBox(width: 8),
+                        Expanded(child: _buildSheetDatePicker(label: 'إلى تاريخ', value: tempEndDate, onTap: () => pick(false))),
+                      ],
                     ),
                     const SizedBox(height: 20),
-                    // Title
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 24),
-                      child: Row(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.all(10),
-                            decoration: BoxDecoration(
-                              gradient: AppColors.primaryGradient,
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: const Icon(Icons.search, color: Colors.white, size: 22),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: BrandButton(
+                            'عرض الفواتير',
+                            icon: Icons.search_rounded,
+                            onTap: () {
+                              setState(() {
+                                _startDate = tempStartDate;
+                                _endDate = tempEndDate;
+                              });
+                              Navigator.pop(context);
+                              _loadInvoices();
+                            },
                           ),
-                          const SizedBox(width: 12),
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'بحث في الفواتير',
-                                style: GoogleFonts.cairo(
-                                  fontSize: 20,
-                                  fontWeight: FontWeight.bold,
-                                  color: AppColors.textDark,
-                                ),
-                              ),
-                              Text(
-                                'حدد نوع التاريخ والفترة الزمنية',
-                                style: GoogleFonts.cairo(
-                                  fontSize: 12,
-                                  color: Colors.grey,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
+                        ),
+                        const SizedBox(width: 8),
+                        BrandTile(
+                          size: 52,
+                          onTap: () => setSheetState(() {
+                            tempStartDate = DateTime(DateTime.now().year, DateTime.now().month, 1);
+                            tempEndDate = DateTime(DateTime.now().year, DateTime.now().month + 1, 0);
+                          }),
+                          child: Icon(Icons.refresh_rounded, color: BrandColors.ink60),
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: 24),
-                    // Date Type Selector
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 24),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'نوع التاريخ',
-                            style: GoogleFonts.cairo(
-                              fontSize: 14,
-                              fontWeight: FontWeight.bold,
-                              color: AppColors.textDark,
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: _buildDateTypeChip(
-                                  label: 'تاريخ الفاتورة',
-                                  icon: Icons.receipt_outlined,
-                                  isSelected: tempDateType == 'INVOICE',
-                                  onTap: () {
-                                    setSheetState(() => tempDateType = 'INVOICE');
-                                  },
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: _buildDateTypeChip(
-                                  label: 'تاريخ التسليم',
-                                  icon: Icons.local_shipping_outlined,
-                                  isSelected: tempDateType == 'DELIVERY',
-                                  onTap: () {
-                                    setSheetState(() => tempDateType = 'DELIVERY');
-                                  },
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 20),
-                    // Date Range Pickers
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 24),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'الفترة الزمنية',
-                            style: GoogleFonts.cairo(
-                              fontSize: 14,
-                              fontWeight: FontWeight.bold,
-                              color: AppColors.textDark,
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: _buildSheetDatePicker(
-                                  label: 'من تاريخ',
-                                  value: tempStartDate,
-                                  onTap: () async {
-                                    final picked = await showDatePicker(
-                                      context: context,
-                                      initialDate: tempStartDate,
-                                      firstDate: DateTime(2020),
-                                      lastDate: DateTime(DateTime.now().year + 1),
-                                      locale: const Locale('ar'),
-                                    );
-                                    if (picked != null) {
-                                      setSheetState(() => tempStartDate = picked);
-                                    }
-                                  },
-                                ),
-                              ),
-                              Padding(
-                                padding: const EdgeInsets.symmetric(horizontal: 8),
-                                child: Icon(Icons.arrow_forward, color: Colors.grey.shade400, size: 20),
-                              ),
-                              Expanded(
-                                child: _buildSheetDatePicker(
-                                  label: 'إلى تاريخ',
-                                  value: tempEndDate,
-                                  onTap: () async {
-                                    final picked = await showDatePicker(
-                                      context: context,
-                                      initialDate: tempEndDate,
-                                      firstDate: DateTime(2020),
-                                      lastDate: DateTime(DateTime.now().year + 1),
-                                      locale: const Locale('ar'),
-                                    );
-                                    if (picked != null) {
-                                      setSheetState(() => tempEndDate = picked);
-                                    }
-                                  },
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 28),
-                    // Action Buttons
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 24),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Container(
-                              height: 50,
-                              decoration: BoxDecoration(
-                                gradient: AppColors.primaryGradient,
-                                borderRadius: BorderRadius.circular(14),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: AppColors.primary.withOpacity(0.3),
-                                    blurRadius: 12,
-                                    offset: const Offset(0, 5),
-                                  ),
-                                ],
-                              ),
-                              child: Material(
-                                color: Colors.transparent,
-                                child: InkWell(
-                                  borderRadius: BorderRadius.circular(14),
-                                  onTap: () {
-                                    setState(() {
-                                      _startDate = tempStartDate;
-                                      _endDate = tempEndDate;
-                                      _dateType = tempDateType;
-                                    });
-                                    Navigator.pop(context);
-                                    _loadInvoices();
-                                  },
-                                  child: Center(
-                                    child: Row(
-                                      mainAxisAlignment: MainAxisAlignment.center,
-                                      children: [
-                                        const Icon(Icons.search, color: Colors.white, size: 20),
-                                        const SizedBox(width: 8),
-                                        Text(
-                                          'بحث',
-                                          style: GoogleFonts.cairo(
-                                            color: Colors.white,
-                                            fontWeight: FontWeight.bold,
-                                            fontSize: 16,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Container(
-                            height: 50,
-                            width: 50,
-                            decoration: BoxDecoration(
-                              color: Colors.grey.shade100,
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                            child: Material(
-                              color: Colors.transparent,
-                              child: InkWell(
-                                borderRadius: BorderRadius.circular(14),
-                                onTap: () {
-                                  setSheetState(() {
-                                    tempStartDate = DateTime(DateTime.now().year, DateTime.now().month, 1);
-                                    tempEndDate = DateTime(DateTime.now().year, DateTime.now().month + 1, 0);
-                                    tempDateType = 'INVOICE';
-                                  });
-                                },
-                                child: Icon(Icons.refresh, color: Colors.grey.shade600),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    SizedBox(height: MediaQuery.of(context).padding.bottom + 20),
                   ],
                 ),
               ),
@@ -344,41 +161,23 @@ class _InvoicesScreenState extends State<InvoicesScreen> {
     );
   }
 
-  Widget _buildDateTypeChip({
-    required String label,
-    required IconData icon,
-    required bool isSelected,
-    required VoidCallback onTap,
-  }) {
+  Widget _buildSheetDatePicker({required String label, required DateTime value, required VoidCallback onTap}) {
     return GestureDetector(
       onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
-        decoration: BoxDecoration(
-          color: isSelected ? AppColors.primary.withOpacity(0.1) : Colors.grey.shade50,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: isSelected ? AppColors.primary : Colors.grey.shade200,
-            width: isSelected ? 1.5 : 1,
-          ),
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(color: BrandColors.background, borderRadius: BorderRadius.circular(16)),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(
-              icon,
-              size: 18,
-              color: isSelected ? AppColors.primary : Colors.grey,
-            ),
-            const SizedBox(width: 6),
-            Text(
-              label,
-              style: GoogleFonts.cairo(
-                fontSize: 12,
-                fontWeight: FontWeight.bold,
-                color: isSelected ? AppColors.primary : Colors.grey.shade600,
-              ),
+            Text(label, style: TextStyle(fontSize: 11, color: BrandColors.ink60)),
+            const SizedBox(height: 2),
+            Row(
+              children: [
+                const Icon(Icons.event_outlined, size: 16, color: BrandColors.crimson),
+                const SizedBox(width: 6),
+                Text(_formatDate(value), style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: BrandColors.ink)),
+              ],
             ),
           ],
         ),
@@ -386,417 +185,148 @@ class _InvoicesScreenState extends State<InvoicesScreen> {
     );
   }
 
-  Widget _buildSheetDatePicker({
-    required String label,
-    required DateTime value,
-    required VoidCallback onTap,
-  }) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        decoration: BoxDecoration(
-          color: Colors.grey.shade50,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: Colors.grey.shade200),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              label,
-              style: GoogleFonts.cairo(fontSize: 10, color: Colors.grey),
-            ),
-            const SizedBox(height: 4),
-            Row(
-              children: [
-                Icon(Icons.calendar_today, size: 14, color: AppColors.primary),
-                const SizedBox(width: 6),
-                Text(
-                  _formatDate(value),
-                  style: GoogleFonts.cairo(fontSize: 13, fontWeight: FontWeight.bold, color: AppColors.textDark),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
+  void _setDateType(String type) {
+    if (type == _dateType) return;
+    setState(() => _dateType = type);
+    _loadInvoices();
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: AppColors.background,
-      appBar: AppBar(
-        backgroundColor: Colors.white,
-        elevation: 0,
-        surfaceTintColor: Colors.transparent,
-        leading: IconButton(
-          icon: const Icon(
-            Icons.arrow_back_ios_new,
-            color: AppColors.textDark,
-            size: 20,
-          ),
-          onPressed: () => Navigator.pop(context),
-        ),
-        centerTitle: true,
-        title: Text(
-          'فواتيري',
-          style: GoogleFonts.cairo(
-            color: AppColors.textDark,
-            fontWeight: FontWeight.bold,
-            fontSize: 22,
-          ),
-        ),
-        actions: [
-          // Search Icon with active filter badge
-          Padding(
-            padding: const EdgeInsets.only(left: 12),
-            child: GestureDetector(
-              onTap: _openSearchSheet,
-              child: Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: AppColors.primary.withOpacity(0.08),
-                  shape: BoxShape.circle,
-                ),
-                child: Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    const Icon(Icons.filter_list_rounded, color: AppColors.primary, size: 24),
-                    // Active filter dot
-                    Positioned(
-                      top: -2,
-                      right: -2,
-                      child: Container(
-                        width: 8,
-                        height: 8,
-                        decoration: const BoxDecoration(
-                          color: Colors.green,
-                          shape: BoxShape.circle,
-                        ),
+      backgroundColor: BrandColors.background,
+      body: SafeArea(
+        child: Directionality(
+          textDirection: TextDirection.rtl,
+          child: Column(
+            children: [
+              BrandHeader(
+                title: 'فواتيري',
+                subtitle: _isLoading ? null : '${_invoices.length} فاتورة',
+                actions: [
+                  BrandTile(
+                    onTap: _openSearchSheet,
+                    child: const Icon(Icons.event_outlined, color: BrandColors.crimson, size: 22),
+                  ),
+                ],
+              ),
+              BrandTabs(
+                labels: const ['تاريخ الفاتورة', 'تاريخ التسليم'],
+                index: _dateType == 'INVOICE' ? 0 : 1,
+                onTap: (i) => _setDateType(i == 0 ? 'INVOICE' : 'DELIVERY'),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                child: BrandCard(
+                  onTap: _openSearchSheet,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.event_outlined, size: 18, color: BrandColors.crimson),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text('${_formatDate(_startDate)} – ${_formatDate(_endDate)}',
+                            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: BrandColors.ink)),
                       ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          // Active filter summary bar
-          _buildActiveFilterBar(),
-          Expanded(child: _buildBody()),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildActiveFilterBar() {
-    final dateTypeLabel = _dateType == 'INVOICE' ? 'تاريخ الفاتورة' : 'تاريخ التسليم';
-    return Directionality(
-      textDirection: TextDirection.rtl,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(0.03),
-              blurRadius: 8,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-        child: Row(
-          children: [
-            Icon(Icons.date_range, size: 16, color: AppColors.primary),
-            const SizedBox(width: 6),
-            Expanded(
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    _buildFilterTag(dateTypeLabel, Icons.tune),
-                    const SizedBox(width: 6),
-                    _buildFilterTag(
-                      '${_formatDate(_startDate)} - ${_formatDate(_endDate)}',
-                      Icons.calendar_today,
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(width: 6),
-            if (!_isLoading)
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                decoration: BoxDecoration(
-                  color: AppColors.primary.withOpacity(0.1),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  '${_invoices.length}',
-                  style: GoogleFonts.cairo(
-                    fontSize: 12,
-                    fontWeight: FontWeight.bold,
-                    color: AppColors.primary,
+                      const Text('تغيير', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: BrandColors.crimson)),
+                    ],
                   ),
                 ),
               ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildFilterTag(String text, IconData icon) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      decoration: BoxDecoration(
-        color: AppColors.primary.withOpacity(0.06),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: AppColors.primary.withOpacity(0.15)),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 12, color: AppColors.primary),
-          const SizedBox(width: 4),
-          Text(
-            text,
-            style: GoogleFonts.cairo(
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
-              color: AppColors.primary,
-            ),
+              Expanded(child: _buildBody()),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
 
   Widget _buildBody() {
-    if (_isLoading) {
-      return const Center(child: CircularProgressIndicator());
-    }
+    if (_isLoading) return const BrandLoadingList(count: 5, height: 76);
 
     if (_errorMessage != null) {
-      return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const Icon(Icons.error_outline, size: 48, color: Colors.grey),
-            const SizedBox(height: 16),
-            Text(_errorMessage!, style: GoogleFonts.cairo(color: Colors.grey)),
-            const SizedBox(height: 16),
-            ElevatedButton(
-              onPressed: _loadInvoices,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.primary,
-              ),
-              child: Text(
-                'إعادة المحاولة',
-                style: GoogleFonts.cairo(color: Colors.white),
-              ),
-            ),
-          ],
-        ),
+      return BrandEmpty(
+        icon: Icons.error_outline_rounded,
+        title: 'تعذّر تحميل الفواتير',
+        subtitle: _errorMessage,
+        actionText: 'إعادة المحاولة',
+        onAction: _loadInvoices,
       );
     }
 
     if (_invoices.isEmpty) {
-      return RefreshIndicator(
-        onRefresh: _loadInvoices,
-        child: SingleChildScrollView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          child: Container(
-            height: MediaQuery.of(context).size.height * 0.6,
-            alignment: Alignment.center,
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                const Icon(
-                  Icons.receipt_long,
-                  size: 64,
-                  color: Colors.grey,
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  'لا يوجد فواتير',
-                  style: GoogleFonts.cairo(
-                    fontSize: 16,
-                    color: Colors.grey,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                GestureDetector(
-                  onTap: _openSearchSheet,
-                  child: Text(
-                    'جرب تغيير معايير البحث',
-                    style: GoogleFonts.cairo(
-                      fontSize: 13,
-                      color: AppColors.primary,
-                      fontWeight: FontWeight.w600,
-                      decoration: TextDecoration.underline,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
+      return BrandEmpty(
+        icon: Icons.receipt_long_outlined,
+        title: 'لا توجد فواتير',
+        subtitle: 'جرّب تغيير الفترة الزمنية',
+        actionText: 'تغيير الفترة',
+        onAction: _openSearchSheet,
       );
     }
 
     return RefreshIndicator(
       onRefresh: _loadInvoices,
-      child: Directionality(
-        textDirection: TextDirection.rtl,
-        child: ListView.separated(
-          padding: const EdgeInsets.all(16),
-          itemCount: _invoices.length,
-          separatorBuilder: (context, index) => const SizedBox(height: 12),
-          itemBuilder: (context, index) {
-            final invoice = _invoices[index];
-            return _buildInvoiceCard(invoice)
-                .animate()
-                .fadeIn(delay: (index * 50).ms, duration: 300.ms)
-                .slideX(begin: 0.1, end: 0);
-          },
-        ),
+      color: BrandColors.crimson,
+      child: ListView.separated(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+        itemCount: _invoices.length,
+        separatorBuilder: (context, index) => const SizedBox(height: 10),
+        itemBuilder: (context, index) => _buildInvoiceCard(_invoices[index])
+            .animate()
+            .fadeIn(delay: (index * 40).ms, duration: 250.ms),
       ),
     );
   }
 
   Widget _buildInvoiceCard(Map<String, dynamic> invoice) {
     final invoiceId = invoice['invoiceId'];
-    final invoiceNumber = invoice['invoiceNumber'] ?? '---';
-    final invoiceDate = invoice['invoiceDate'] ?? '---';
+    final String invoiceNumber = (invoice['invoiceNumber'] ?? '---').toString();
+    final String invoiceDate = (invoice['invoiceDate'] ?? '---').toString();
     final deliveryDate = invoice['deliveryDate'];
-    final total = invoice['invoiceTotal']?.toString() ?? '0';
-    final itemsCount = invoice['itemsCount']?.toString() ?? '0';
+    final bool noDelivery = deliveryDate == null || deliveryDate.toString().isEmpty;
+    final num total = num.tryParse('${invoice['invoiceTotal'] ?? 0}') ?? 0;
+    final String itemsCount = (invoice['itemsCount'] ?? '0').toString();
 
-    return Container(
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.04),
-            blurRadius: 15,
-            spreadRadius: 2,
-            offset: const Offset(0, 5),
-          ),
-        ],
-      ),
-      child: Material(
-        color: Colors.transparent,
-        borderRadius: BorderRadius.circular(16),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: () {
-            if (invoiceId != null) {
-               Navigator.push(
+    return BrandCard(
+      padding: const EdgeInsets.all(14),
+      onTap: invoiceId == null
+          ? null
+          : () => Navigator.push(
                 context,
-                MaterialPageRoute(
-                  builder: (context) => InvoiceDetailsScreen(
-                    invoiceId: invoiceId,
-                    orderId: invoice['orderId'],
-                  ),
-                ),
-              );
-            }
-          },
-          child: Padding(
-            padding: const EdgeInsets.all(16.0),
+                MaterialPageRoute(builder: (context) => InvoiceDetailsScreen(invoiceId: invoiceId, orderId: invoice['orderId'])),
+              ),
+      child: Row(
+        children: [
+          const BrandIconBox(Icons.receipt_long_outlined),
+          const SizedBox(width: 12),
+          Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(10),
-                          decoration: BoxDecoration(
-                            color: AppColors.primary.withOpacity(0.1),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: const Icon(Icons.receipt, color: AppColors.primary),
-                        ),
-                        const SizedBox(width: 12),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              invoiceNumber,
-                              style: GoogleFonts.cairo(
-                                fontSize: 16,
-                                fontWeight: FontWeight.bold,
-                                color: AppColors.textDark,
-                              ),
-                            ),
-                            Text(
-                              invoiceDate,
-                              style: GoogleFonts.cairo(
-                                fontSize: 13,
-                                color: Colors.grey,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        if (UserSession.instance.canViewPrices)
-                          Text(
-                            '$total جنيه',
-                            style: GoogleFonts.cairo(
-                              fontSize: 16,
-                              fontWeight: FontWeight.bold,
-                              color: AppColors.primary,
-                            ),
-                          ),
-                        Text(
-                          '$itemsCount صنف',
-                          style: GoogleFonts.cairo(
-                            fontSize: 13,
-                            color: Colors.grey,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                const Divider(),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    const Icon(Icons.local_shipping_outlined, size: 16, color: Colors.grey),
-                    const SizedBox(width: 8),
-                    Text(
-                      'تاريخ التسليم: ${deliveryDate == null || deliveryDate.toString().isEmpty ? "لم يتم تاكيد" : deliveryDate}',
-                      style: GoogleFonts.cairo(
-                        fontSize: 13,
-                        color: deliveryDate == null || deliveryDate.toString().isEmpty ? Colors.red : AppColors.textDark,
-                        fontWeight: deliveryDate == null || deliveryDate.toString().isEmpty ? FontWeight.bold : FontWeight.normal,
-                      ),
-                    ),
-                  ],
+                Text(invoiceNumber, style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800, color: BrandColors.ink)),
+                Text.rich(
+                  TextSpan(children: [
+                    TextSpan(text: '$invoiceDate · '),
+                    noDelivery
+                        ? const TextSpan(text: 'لم يتم تأكيد التسليم', style: TextStyle(color: BrandColors.crimson, fontWeight: FontWeight.w700))
+                        : TextSpan(text: 'التسليم $deliveryDate'),
+                  ]),
+                  style: TextStyle(fontSize: 11.5, color: BrandColors.ink60),
                 ),
               ],
             ),
           ),
-        ),
+          const SizedBox(width: 8),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              if (UserSession.instance.canViewPrices)
+                Text(brandMoney(total), style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: BrandColors.ink)),
+              Text(UserSession.instance.canViewPrices ? 'ج.م · $itemsCount صنف' : '$itemsCount صنف',
+                  style: TextStyle(fontSize: 11, color: BrandColors.ink60)),
+            ],
+          ),
+        ],
       ),
     );
   }

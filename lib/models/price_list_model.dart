@@ -8,6 +8,7 @@ class PriceListModel {
   final String status;
   final String startDate;
   final String endDate;
+  final String imageUrl; // logo of the price list (may be empty)
 
   PriceListModel({
     required this.id,
@@ -19,6 +20,7 @@ class PriceListModel {
     required this.status,
     required this.startDate,
     required this.endDate,
+    this.imageUrl = '',
   });
 
   factory PriceListModel.fromJson(Map<String, dynamic> json) {
@@ -32,6 +34,7 @@ class PriceListModel {
       status: json['status'] ?? '',
       startDate: json['startDate'] ?? '',
       endDate: json['endDate'] ?? '',
+      imageUrl: (json['imageUrl'] ?? '').toString().trim(),
     );
   }
 }

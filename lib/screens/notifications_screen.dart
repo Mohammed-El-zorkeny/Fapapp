@@ -1,13 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
-import 'package:google_fonts/google_fonts.dart';
 import '../services/api_service.dart';
-import '../utils/app_colors.dart';
+import '../utils/auth_theme.dart';
+import '../widgets/brand_widgets.dart';
 import 'package:intl/intl.dart' as intl;
 import 'order_view_screen.dart';
 import 'report_details_screen.dart';
 import 'reports_screen.dart';
 import 'orders_screen.dart';
+import '../services/invoice_notification_router.dart';
 
 class NotificationsScreen extends StatefulWidget {
   const NotificationsScreen({super.key});
@@ -50,7 +51,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> with SingleTi
       setState(() => _isLoading = false);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(response['message'] ?? 'فشل تحميل الإشعارات', style: GoogleFonts.cairo())),
+          SnackBar(content: Text(response['message'] ?? 'فشل تحميل الإشعارات')),
         );
       }
     }
@@ -71,7 +72,9 @@ class _NotificationsScreenState extends State<NotificationsScreen> with SingleTi
     String? screen = notification['screenName'] ?? notification['SCREEN_NAME'];
     var refId = notification['referenceId'] ?? notification['REFERENCE_ID'];
 
-    if (screen == 'ORDER_VIEW' && refId != null) {
+    if (InvoiceNotificationRouter.handles(screen) && refId != null) {
+      InvoiceNotificationRouter.open(Navigator.of(context), screen!, refId);
+    } else if (screen == 'ORDER_VIEW' && refId != null) {
       Navigator.push(context, MaterialPageRoute(builder: (context) => OrderViewScreen(orderId: int.parse(refId.toString()))));
     } else if (screen == 'REPORT_DETAILS' && refId != null) {
       String listName = notification['refName'] ?? notification['REF_NAME'] ?? 'تفاصيل الكشف';
@@ -106,31 +109,47 @@ class _NotificationsScreenState extends State<NotificationsScreen> with SingleTi
     return Icons.notifications_outlined;
   }
 
-  Color _getNotifColor(String? screen) {
-    if (screen == 'ORDER_VIEW' || screen == 'ORDERS_WORK' || screen == 'ORDERS_WAIT') return const Color(0xFF0984E3);
-    if (screen == 'REPORT_DETAILS' || screen == 'REPORTS') return const Color(0xFF6C5CE7);
-    return AppColors.primary;
+  bool _isToday(Map<String, dynamic> item) {
+    final dt = DateTime.tryParse((item['createdAt'] ?? item['CREATED_AT'] ?? '').toString());
+    if (dt == null) return false;
+    final now = DateTime.now();
+    return dt.year == now.year && dt.month == now.month && dt.day == now.day;
   }
 
   @override
   Widget build(BuildContext context) {
+    final int unread = _unreadNotifications.length;
     return Scaffold(
-      backgroundColor: AppColors.background,
+      backgroundColor: BrandColors.background,
       body: SafeArea(
         child: Directionality(
           textDirection: TextDirection.rtl,
           child: Column(
             children: [
-              // Custom AppBar
-              _buildCustomAppBar(),
-              // Stats Row
-              _buildStatsRow(),
-              // Tab Bar
-              _buildTabBar(),
-              // Content
+              BrandHeader(
+                title: 'الإشعارات',
+                subtitle: unread > 0 ? '$unread غير مقروءة' : null,
+                actions: [
+                  if (unread > 0)
+                    GestureDetector(
+                      onTap: () => _markAsRead(null),
+                      child: const BrandChip('قراءة الكل', icon: Icons.done_all_rounded),
+                    ),
+                ],
+              ),
+              AnimatedBuilder(
+                animation: _tabController,
+                builder: (context, _) => BrandTabs(
+                  labels: const ['الكل', 'غير مقروء', 'مقروء'],
+                  counts: [_notifications.length, unread, null],
+                  index: _tabController.index,
+                  onTap: (i) => _tabController.animateTo(i),
+                ),
+              ),
+              const SizedBox(height: 8),
               Expanded(
                 child: _isLoading
-                    ? _buildLoadingState()
+                    ? const BrandLoadingList(count: 5, height: 80)
                     : TabBarView(
                         controller: _tabController,
                         children: [
@@ -147,317 +166,112 @@ class _NotificationsScreenState extends State<NotificationsScreen> with SingleTi
     );
   }
 
-  Widget _buildCustomAppBar() {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
-      child: Row(
-        children: [
-          GestureDetector(
-            onTap: () => Navigator.pop(context),
-            child: Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(12),
-                boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 8, offset: const Offset(0, 2))],
-              ),
-              child: const Icon(Icons.arrow_forward_ios, color: AppColors.textDark, size: 18),
-            ),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Text(
-              'الإشعارات',
-              style: GoogleFonts.cairo(fontSize: 22, fontWeight: FontWeight.bold, color: AppColors.textDark),
-            ),
-          ),
-          if (_unreadNotifications.isNotEmpty)
-            GestureDetector(
-              onTap: () => _markAsRead(null),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-                decoration: BoxDecoration(
-                  gradient: AppColors.primaryGradient,
-                  borderRadius: BorderRadius.circular(20),
-                  boxShadow: [BoxShadow(color: AppColors.primary.withOpacity(0.3), blurRadius: 8, offset: const Offset(0, 3))],
-                ),
-                child: Text('قراءة الكل', style: GoogleFonts.cairo(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
-              ),
-            ),
-        ],
-      ).animate().fadeIn(duration: 300.ms),
-    );
-  }
-
-  Widget _buildStatsRow() {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
-      child: Row(
-        children: [
-          _buildStatChip('الكل', _notifications.length, AppColors.textDark, Colors.grey.shade100),
-          const SizedBox(width: 8),
-          _buildStatChip('غير مقروء', _unreadNotifications.length, AppColors.primary, AppColors.primary.withOpacity(0.08)),
-          const SizedBox(width: 8),
-          _buildStatChip('مقروء', _readNotifications.length, Colors.green, Colors.green.withOpacity(0.08)),
-        ],
-      ).animate().fadeIn(delay: 150.ms),
-    );
-  }
-
-  Widget _buildStatChip(String label, int count, Color textColor, Color bgColor) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      decoration: BoxDecoration(
-        color: bgColor,
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            '$count',
-            style: GoogleFonts.cairo(fontSize: 13, fontWeight: FontWeight.bold, color: textColor),
-          ),
-          const SizedBox(width: 4),
-          Text(
-            label,
-            style: GoogleFonts.cairo(fontSize: 11, fontWeight: FontWeight.w600, color: textColor),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildTabBar() {
-    return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 20),
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(14),
-        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.03), blurRadius: 10, offset: const Offset(0, 2))],
-      ),
-      child: TabBar(
-        controller: _tabController,
-        indicator: BoxDecoration(
-          gradient: AppColors.primaryGradient,
-          borderRadius: BorderRadius.circular(10),
-          boxShadow: [BoxShadow(color: AppColors.primary.withOpacity(0.3), blurRadius: 8, offset: const Offset(0, 2))],
-        ),
-        indicatorSize: TabBarIndicatorSize.tab,
-        labelColor: Colors.white,
-        unselectedLabelColor: AppColors.textLight,
-        labelStyle: GoogleFonts.cairo(fontWeight: FontWeight.bold, fontSize: 13),
-        unselectedLabelStyle: GoogleFonts.cairo(fontWeight: FontWeight.w600, fontSize: 13),
-        dividerColor: Colors.transparent,
-        tabs: const [
-          Tab(text: 'الكل'),
-          Tab(text: 'غير مقروء'),
-          Tab(text: 'مقروء'),
-        ],
-      ),
-    ).animate().fadeIn(delay: 250.ms);
-  }
-
-  Widget _buildLoadingState() {
-    return ListView.builder(
-      padding: const EdgeInsets.all(20),
-      itemCount: 5,
-      itemBuilder: (context, index) => _buildShimmerCard(),
-    );
-  }
-
-  Widget _buildShimmerCard() {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
-      child: Row(
-        children: [
-          Container(width: 44, height: 44, decoration: BoxDecoration(color: Colors.grey.shade100, borderRadius: BorderRadius.circular(12))),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(height: 14, width: 140, decoration: BoxDecoration(color: Colors.grey.shade100, borderRadius: BorderRadius.circular(4))),
-                const SizedBox(height: 8),
-                Container(height: 10, width: 220, decoration: BoxDecoration(color: Colors.grey.shade50, borderRadius: BorderRadius.circular(4))),
-              ],
-            ),
-          ),
-        ],
-      ),
-    ).animate(onPlay: (c) => c.repeat()).shimmer(duration: 1200.ms, color: Colors.grey.shade200);
-  }
-
   Widget _buildNotificationList(List<dynamic> notifications) {
     if (notifications.isEmpty) {
-      return _buildEmptyState();
+      return const BrandEmpty(
+        icon: Icons.notifications_none_rounded,
+        title: 'لا توجد إشعارات',
+        subtitle: 'ستظهر الإشعارات الجديدة هنا',
+      );
     }
+
+    // "Today" then "Earlier"
+    final items = notifications.cast<Map<String, dynamic>>();
+    final today = items.where(_isToday).toList();
+    final earlier = items.where((n) => !_isToday(n)).toList();
+    final rows = <Widget>[];
+    void addGroup(String label, List<Map<String, dynamic>> group) {
+      if (group.isEmpty) return;
+      rows.add(Padding(
+        padding: const EdgeInsets.only(bottom: 8, top: 4),
+        child: Text(label, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: BrandColors.ink60)),
+      ));
+      for (final n in group) {
+        rows.add(Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: _buildNotificationCard(n, rows.length).animate().fadeIn(duration: 250.ms),
+        ));
+      }
+    }
+
+    addGroup('اليوم', today);
+    addGroup('سابقًا', earlier);
 
     return RefreshIndicator(
       onRefresh: _loadNotifications,
-      color: AppColors.primary,
-      child: ListView.builder(
-        padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
-        itemCount: notifications.length,
-        itemBuilder: (context, index) {
-          final item = notifications[index] as Map<String, dynamic>;
-          return _buildNotificationCard(item, index)
-              .animate()
-              .fadeIn(delay: (index * 40).ms, duration: 300.ms)
-              .slideX(begin: 0.05, end: 0);
-        },
-      ),
+      color: BrandColors.crimson,
+      child: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: rows),
     );
   }
 
   Widget _buildNotificationCard(Map<String, dynamic> item, int index) {
     final bool isRead = (item['isRead'] ?? item['IS_READ'] ?? 0) == 1;
-    final String dateStr = item['createdAt'] ?? item['CREATED_AT'] ?? '';
-    final String formattedTime = _formatTimeAgo(dateStr);
+    final String dateStr = (item['createdAt'] ?? item['CREATED_AT'] ?? '').toString();
     final String? screen = item['screenName'] ?? item['SCREEN_NAME'];
-    final IconData notifIcon = _getNotifIcon(screen);
-    final Color notifColor = _getNotifColor(screen);
 
     return Dismissible(
       key: Key('notif_${item['id'] ?? item['ID'] ?? index}'),
       direction: isRead ? DismissDirection.none : DismissDirection.startToEnd,
       background: Container(
-        margin: const EdgeInsets.only(bottom: 10),
-        alignment: Alignment.centerRight,
-        padding: const EdgeInsets.only(right: 24),
-        decoration: BoxDecoration(
-          color: Colors.green,
-          borderRadius: BorderRadius.circular(16),
-        ),
-        child: Row(
+        alignment: AlignmentDirectional.centerStart,
+        padding: const EdgeInsetsDirectional.only(start: 24),
+        decoration: BoxDecoration(color: const Color(0xFF2F7D52), borderRadius: BorderRadius.circular(20)),
+        child: const Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.done_all, color: Colors.white, size: 20),
-            const SizedBox(width: 6),
-            Text('تم القراءة', style: GoogleFonts.cairo(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13)),
+            Icon(Icons.done_all_rounded, color: Colors.white, size: 20),
+            SizedBox(width: 6),
+            Text('تم القراءة', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 13)),
           ],
         ),
       ),
-      onDismissed: (direction) {
-        _markAsRead(item['id'] ?? item['ID']);
-      },
-      child: GestureDetector(
-        onTap: () => _handleNotificationClick(item),
-        child: Container(
-          margin: const EdgeInsets.only(bottom: 10),
+      onDismissed: (direction) => _markAsRead(item['id'] ?? item['ID']),
+      child: Opacity(
+        opacity: isRead ? 0.75 : 1,
+        child: BrandCard(
+          onTap: () => _handleNotificationClick(item),
           padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: isRead ? Colors.white : Colors.white,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: isRead ? Colors.grey.shade100 : notifColor.withOpacity(0.2),
-              width: isRead ? 1 : 1.5,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: isRead ? Colors.black.withOpacity(0.02) : notifColor.withOpacity(0.06),
-                blurRadius: isRead ? 8 : 12,
-                offset: const Offset(0, 3),
-              ),
-            ],
-          ),
+          accent: isRead ? null : BrandColors.crimson,
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Icon
-              Container(
-                padding: const EdgeInsets.all(11),
-                decoration: BoxDecoration(
-                  color: isRead ? Colors.grey.shade50 : notifColor.withOpacity(0.1),
-                  borderRadius: BorderRadius.circular(13),
-                ),
-                child: Icon(
-                  isRead ? Icons.notifications_none : notifIcon,
-                  color: isRead ? Colors.grey.shade400 : notifColor,
-                  size: 22,
-                ),
-              ),
+              BrandIconBox(_getNotifIcon(screen), tone: isRead ? BrandTone.grey : BrandTone.crimson),
               const SizedBox(width: 12),
-              // Content
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            item['title'] ?? item['TITLE'] ?? 'إشعار جديد',
-                            style: GoogleFonts.cairo(
-                              fontWeight: isRead ? FontWeight.w600 : FontWeight.bold,
-                              fontSize: 14,
-                              color: isRead ? AppColors.textMedium : AppColors.textDark,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        if (!isRead)
-                          Container(
-                            width: 8, height: 8,
-                            margin: const EdgeInsets.only(right: 4),
-                            decoration: BoxDecoration(color: notifColor, shape: BoxShape.circle),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
                     Text(
-                      item['body'] ?? item['BODY'] ?? '',
-                      style: GoogleFonts.cairo(color: AppColors.textLight, fontSize: 12, height: 1.4),
+                      (item['title'] ?? item['TITLE'] ?? 'إشعار جديد').toString(),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: BrandColors.ink),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      (item['body'] ?? item['BODY'] ?? '').toString(),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        Icon(Icons.access_time, size: 12, color: Colors.grey.shade400),
-                        const SizedBox(width: 4),
-                        Text(formattedTime, style: GoogleFonts.cairo(fontSize: 10, color: Colors.grey.shade400)),
-                        const Spacer(),
-                        if (screen != null) ...[
-                          Icon(Icons.arrow_back_ios_new, size: 10, color: notifColor.withOpacity(0.5)),
-                          const SizedBox(width: 2),
-                          Text('عرض', style: GoogleFonts.cairo(fontSize: 10, color: notifColor.withOpacity(0.7), fontWeight: FontWeight.w600)),
-                        ],
-                      ],
+                      style: TextStyle(color: BrandColors.ink60, fontSize: 12, height: 1.5),
                     ),
                   ],
                 ),
+              ),
+              const SizedBox(width: 8),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(_formatTimeAgo(dateStr), style: TextStyle(fontSize: 11, color: BrandColors.ink40)),
+                  if (!isRead) ...[
+                    const SizedBox(height: 8),
+                    Container(width: 8, height: 8, decoration: const BoxDecoration(color: BrandColors.crimson, shape: BoxShape.circle)),
+                  ],
+                ],
               ),
             ],
           ),
         ),
       ),
     );
-  }
-
-  Widget _buildEmptyState() {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Container(
-            padding: const EdgeInsets.all(24),
-            decoration: BoxDecoration(
-              color: Colors.grey.shade50,
-              shape: BoxShape.circle,
-            ),
-            child: Icon(Icons.notifications_off_outlined, size: 56, color: Colors.grey.shade300),
-          ),
-          const SizedBox(height: 20),
-          Text('لا توجد إشعارات', style: GoogleFonts.cairo(fontSize: 18, fontWeight: FontWeight.bold, color: AppColors.textMedium)),
-          const SizedBox(height: 8),
-          Text('ستظهر الإشعارات الجديدة هنا', style: GoogleFonts.cairo(fontSize: 13, color: AppColors.textLight)),
-        ],
-      ),
-    ).animate().fadeIn(delay: 200.ms).scale(begin: const Offset(0.9, 0.9));
   }
 }

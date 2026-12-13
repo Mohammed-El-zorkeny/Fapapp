@@ -82,6 +82,8 @@ class _CollectionScreenState extends State<CollectionScreen> {
         if (result['success']) {
           _banks = List<Map<String, dynamic>>.from(
               (result['data'] as List).map((e) => Map<String, dynamic>.from(e)));
+          // A collector with an assigned wallet gets only that wallet: select it by default
+          if (_banks.length == 1) _selectedBank = _banks.first;
         }
       });
     }
@@ -166,7 +168,8 @@ class _CollectionScreenState extends State<CollectionScreen> {
     setState(() {
       _payments.add({'amount': amount, 'bank': _selectedBank});
       _amountController.clear();
-      _selectedBank = null;
+      // keep the only wallet selected for the next amount
+      if (_banks.length != 1) _selectedBank = null;
     });
   }
 

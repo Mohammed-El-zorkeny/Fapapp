@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../screens/login_screen.dart';
 import '../screens/notifications_screen.dart';
 import 'api_service.dart';
+import 'invoice_notification_router.dart';
 import 'storage_service.dart';
 
 class NotificationService {
@@ -49,7 +50,7 @@ class NotificationService {
         const InitializationSettings(android: androidSettings, iOS: iosSettings),
         onDidReceiveNotificationResponse: (NotificationResponse response) {
           // Handle notification click when app is in foreground
-          _navigateToNotifications();
+          _openFromPayload(response.payload);
         },
       );
 
@@ -100,6 +101,7 @@ class NotificationService {
               ticker: 'ticker',
             ),
           ),
+          payload: '${message.data['screenName'] ?? ''}|${message.data['referenceId'] ?? ''}',
         );
       }
     });
@@ -110,7 +112,7 @@ class NotificationService {
         _handleForceLogout();
         return;
       }
-      _navigateToNotifications();
+      _openFromMessage(message);
     });
 
     // 7. Handle app opened from terminated state via notification
@@ -119,7 +121,7 @@ class NotificationService {
       if (_isForceLogout(initialMessage)) {
         Future.delayed(const Duration(seconds: 1), _handleForceLogout);
       } else {
-        Future.delayed(const Duration(seconds: 1), _navigateToNotifications);
+        Future.delayed(const Duration(seconds: 1), () => _openFromMessage(initialMessage));
       }
     }
   }
@@ -134,6 +136,25 @@ class NotificationService {
       MaterialPageRoute(builder: (context) => const LoginScreen()),
       (route) => false,
     );
+  }
+
+  /// Invoice notifications open the invoice itself, the rest open the notifications list.
+  void _openFromMessage(RemoteMessage message) {
+    _openTarget(message.data['screenName']?.toString(), message.data['referenceId']);
+  }
+
+  void _openFromPayload(String? payload) {
+    final parts = (payload ?? '').split('|');
+    _openTarget(parts.isNotEmpty ? parts[0] : null, parts.length > 1 ? parts[1] : null);
+  }
+
+  Future<void> _openTarget(String? screenName, dynamic referenceId) async {
+    final navigator = navigatorKey.currentState;
+    if (navigator != null && InvoiceNotificationRouter.handles(screenName)) {
+      final opened = await InvoiceNotificationRouter.open(navigator, screenName!, referenceId);
+      if (opened) return;
+    }
+    _navigateToNotifications();
   }
 
   void _navigateToNotifications() {

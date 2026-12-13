@@ -13,9 +13,11 @@ class DeliveryInvoicesListScreen extends StatefulWidget {
   State<DeliveryInvoicesListScreen> createState() => _DeliveryInvoicesListScreenState();
 }
 
-class _DeliveryInvoicesListScreenState extends State<DeliveryInvoicesListScreen> {
+class _DeliveryInvoicesListScreenState extends State<DeliveryInvoicesListScreen>
+    with SingleTickerProviderStateMixin {
   final ApiService _apiService = ApiService();
   final TextEditingController _searchController = TextEditingController();
+  late final TabController _tabController;
 
   DateTime _selectedDate = DateTime.now();
   bool _isLoading = false;
@@ -23,15 +25,54 @@ class _DeliveryInvoicesListScreenState extends State<DeliveryInvoicesListScreen>
   List<dynamic> _filteredInvoices = [];
   String? _errorMessage;
 
+  // Tabs: 0 = waiting for review, 1 = still in preparation, 2 = review finished
+  static const int _tabToReview = 0;
+  static const int _tabInPrep = 1;
+  static const int _tabDone = 2;
+
+  int _n(dynamic inv, String key) => int.tryParse((inv[key] ?? 0).toString()) ?? 0;
+
+  /// Items still being prepared in the warehouse.
+  int _inPrep(dynamic inv) => _n(inv, 'inPrepCount');
+
+  /// Reviewed = every item reviewed AND nothing left in preparation.
+  bool _isDone(dynamic inv) {
+    if (_inPrep(inv) > 0) return false;
+    if ((inv['deliveryStatus'] ?? '').toString() == 'REVIEWED') return true;
+    final int items = _n(inv, 'itemsCount');
+    return items > 0 && _n(inv, 'reviewedCount') >= items;
+  }
+
+  /// Prepared items that still need a review.
+  bool _needsReview(dynamic inv) => !_isDone(inv) && _n(inv, 'itemsCount') > _n(inv, 'reviewedCount');
+
+  bool _inTab(dynamic inv, int tab) {
+    switch (tab) {
+      case _tabInPrep:
+        return _inPrep(inv) > 0;
+      case _tabDone:
+        return _isDone(inv);
+      default:
+        return _needsReview(inv);
+    }
+  }
+
+  int _tabCount(int tab) => _invoices.where((inv) => _inTab(inv, tab)).length;
+
   @override
   void initState() {
     super.initState();
+    _tabController = TabController(length: 3, vsync: this);
+    _tabController.addListener(() {
+      if (!_tabController.indexIsChanging) _filterInvoices();
+    });
     _fetchInvoices();
     _searchController.addListener(_onSearchChanged);
   }
 
   @override
   void dispose() {
+    _tabController.dispose();
     _searchController.dispose();
     super.dispose();
   }
@@ -64,16 +105,15 @@ class _DeliveryInvoicesListScreenState extends State<DeliveryInvoicesListScreen>
 
   void _filterInvoices() {
     final query = _searchController.text.trim().toLowerCase();
+    final int tab = _tabController.index;
     setState(() {
-      if (query.isEmpty) {
-        _filteredInvoices = List.from(_invoices);
-      } else {
-        _filteredInvoices = _invoices.where((inv) {
-          final autoNum = (inv['autoNumber'] ?? '').toString().toLowerCase();
-          final custName = (inv['customerName'] ?? '').toString().toLowerCase();
-          return autoNum.contains(query) || custName.contains(query);
-        }).toList();
-      }
+      _filteredInvoices = _invoices.where((inv) {
+        if (!_inTab(inv, tab)) return false;
+        if (query.isEmpty) return true;
+        final autoNum = (inv['autoNumber'] ?? '').toString().toLowerCase();
+        final custName = (inv['customerName'] ?? '').toString().toLowerCase();
+        return autoNum.contains(query) || custName.contains(query);
+      }).toList();
     });
   }
 
@@ -104,9 +144,10 @@ class _DeliveryInvoicesListScreenState extends State<DeliveryInvoicesListScreen>
       _fetchInvoices();
     }
   }
-
   Color _getStatusColor(String? status) {
     switch (status) {
+      case 'PREPARED':
+        return Colors.green.shade800;
       case 'PENDING_ASSIGNMENT':
         return Colors.orange.shade800;
       case 'ASSIGNED':
@@ -122,12 +163,14 @@ class _DeliveryInvoicesListScreenState extends State<DeliveryInvoicesListScreen>
       case 'RETURNED':
         return Colors.grey.shade800;
       default:
-        return Colors.grey;
+        return Colors.grey.shade800;
     }
   }
 
   Color _getStatusBgColor(String? status) {
     switch (status) {
+      case 'PREPARED':
+        return Colors.green.shade50;
       case 'PENDING_ASSIGNMENT':
         return Colors.orange.shade50;
       case 'ASSIGNED':
@@ -241,6 +284,24 @@ class _DeliveryInvoicesListScreenState extends State<DeliveryInvoicesListScreen>
                 ),
               ),
 
+              // Tabs: to review | in preparation | reviewed
+              Container(
+                color: Colors.white,
+                child: TabBar(
+                  controller: _tabController,
+                  labelColor: AppColors.primary,
+                  unselectedLabelColor: AppColors.textLight,
+                  indicatorColor: AppColors.primary,
+                  labelStyle: GoogleFonts.cairo(fontWeight: FontWeight.bold, fontSize: 13),
+                  unselectedLabelStyle: GoogleFonts.cairo(fontWeight: FontWeight.w600, fontSize: 13),
+                  tabs: [
+                    Tab(text: 'للمراجعة (${_tabCount(_tabToReview)})'),
+                    Tab(text: 'قيد التجهيز (${_tabCount(_tabInPrep)})'),
+                    Tab(text: 'تمت المراجعة (${_tabCount(_tabDone)})'),
+                  ],
+                ),
+              ),
+
               // Invoices List
               Expanded(
                 child: _isLoading
@@ -277,7 +338,11 @@ class _DeliveryInvoicesListScreenState extends State<DeliveryInvoicesListScreen>
                                     Icon(Icons.inventory_rounded, size: 60, color: Colors.grey.shade400),
                                     const SizedBox(height: 16),
                                     Text(
-                                      'لا توجد فواتير تسليم في هذا التاريخ',
+                                      _tabController.index == _tabInPrep
+                                          ? 'لا توجد فواتير قيد التجهيز في هذا التاريخ'
+                                          : _tabController.index == _tabDone
+                                              ? 'لا توجد فواتير تمت مراجعتها في هذا التاريخ'
+                                              : 'لا توجد فواتير للمراجعة في هذا التاريخ',
                                       style: GoogleFonts.cairo(fontSize: 16, color: AppColors.textLight),
                                     ),
                                   ],
@@ -292,10 +357,13 @@ class _DeliveryInvoicesListScreenState extends State<DeliveryInvoicesListScreen>
                                     final inv = _filteredInvoices[index];
                                     final String autoNum = inv['autoNumber'] ?? '';
                                     final String custName = inv['customerName'] ?? 'عميل غير معروف';
-                                    final int itemsCount = inv['itemsCount'] ?? 0;
+                                    final int itemsCount = _n(inv, 'itemsCount');
+                                    final int inPrepCount = _inPrep(inv);
                                     final String status = inv['deliveryStatus'] ?? 'PENDING_ASSIGNMENT';
                                     final String statusAr = inv['deliveryStatusAr'] ?? 'قيد التعيين';
                                     final String? salesman = inv['salesmanName'];
+                                    final String? driverName = inv['driverName'];
+                                    final String? vehicleNumber = inv['vehicleNumber'];
 
                                     return InkWell(
                                       onTap: () {
@@ -303,7 +371,6 @@ class _DeliveryInvoicesListScreenState extends State<DeliveryInvoicesListScreen>
                                           context,
                                           MaterialPageRoute(
                                             builder: (context) => DeliveryInvoiceDetailScreen(invoice: Map<String, dynamic>.from(inv)),
-
                                           ),
                                         ).then((value) {
                                           _fetchInvoices();
@@ -364,6 +431,51 @@ class _DeliveryInvoicesListScreenState extends State<DeliveryInvoicesListScreen>
                                                 color: AppColors.textDark.withOpacity(0.8),
                                               ),
                                             ),
+                                            if (driverName != null && driverName.isNotEmpty) ...[
+                                              const SizedBox(height: 4),
+                                              Row(
+                                                children: [
+                                                  const Icon(Icons.local_shipping_outlined, size: 16, color: AppColors.primary),
+                                                  const SizedBox(width: 6),
+                                                  Text(
+                                                    'السائق: $driverName (${vehicleNumber ?? ""})',
+                                                    style: GoogleFonts.cairo(
+                                                      fontSize: 13,
+                                                      fontWeight: FontWeight.bold,
+                                                      color: AppColors.primary,
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ],
+                                            if (inPrepCount > 0) ...[
+                                              const SizedBox(height: 8),
+                                              Container(
+                                                width: double.infinity,
+                                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                                decoration: BoxDecoration(
+                                                  color: Colors.orange.shade50,
+                                                  borderRadius: BorderRadius.circular(10),
+                                                  border: Border.all(color: Colors.orange.shade300),
+                                                ),
+                                                child: Row(
+                                                  children: [
+                                                    Icon(Icons.hourglass_top_rounded, size: 18, color: Colors.orange.shade800),
+                                                    const SizedBox(width: 8),
+                                                    Expanded(
+                                                      child: Text(
+                                                        'قيد التجهيز في المخزن: $inPrepCount صنف',
+                                                        style: GoogleFonts.cairo(
+                                                          fontSize: 13,
+                                                          fontWeight: FontWeight.bold,
+                                                          color: Colors.orange.shade900,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                            ],
                                             const Divider(height: 20, thickness: 0.5),
                                             Row(
                                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -373,7 +485,7 @@ class _DeliveryInvoicesListScreenState extends State<DeliveryInvoicesListScreen>
                                                     Icon(Icons.widgets_outlined, size: 18, color: Colors.grey.shade600),
                                                     const SizedBox(width: 6),
                                                     Text(
-                                                      'عدد الأصناف: $itemsCount',
+                                                      inPrepCount > 0 ? 'المجهز: $itemsCount' : 'عدد الأصناف: $itemsCount',
                                                       style: GoogleFonts.cairo(fontSize: 13, color: Colors.grey.shade700),
                                                     ),
                                                   ],

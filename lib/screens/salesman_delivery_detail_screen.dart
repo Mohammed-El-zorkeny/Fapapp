@@ -62,7 +62,7 @@ class _SalesmanDeliveryDetailScreenState extends State<SalesmanDeliveryDetailScr
     }
 
     // 2. Fetch Details
-    final response = await _apiService.getInvoiceDetails(widget.invoice['id']);
+    final response = await _apiService.getInvoiceDetails(widget.invoice['id'], preparedOnly: true);
     if (mounted) {
       setState(() {
         _isLoading = false;

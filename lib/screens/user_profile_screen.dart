@@ -2,15 +2,15 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:permission_handler/permission_handler.dart';
-import '../utils/app_colors.dart';
 import '../utils/font_size_provider.dart';
 import '../services/storage_service.dart';
 import '../services/api_service.dart';
 import '../utils/user_session.dart';
+import '../utils/auth_theme.dart';
+import '../widgets/brand_widgets.dart';
 import 'login_screen.dart';
 
 class UserProfileScreen extends StatefulWidget {
@@ -26,7 +26,6 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
   String _email = '';
   String _governorate = '';
   String _city = '';
-  String _address = '';
   String _fullAddress = '';
   String _evaluation = '';
   num _balance = 0;
@@ -68,29 +67,341 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
   }
 
 
-
-  Future<void> _logout() async {
-    final confirm = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: Text('تسجيل الخروج', style: GoogleFonts.cairo(fontWeight: FontWeight.bold)),
-        content: Text('هل أنت متأكد من تسجيل الخروج؟', style: GoogleFonts.cairo()),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text('إلغاء', style: GoogleFonts.cairo(color: Colors.grey)),
+  @override
+  Widget build(BuildContext context) {
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Scaffold(
+        backgroundColor: BrandColors.background,
+        body: SafeArea(
+          child: Column(
+            children: [
+              const BrandHeader(title: 'حسابي'),
+              Expanded(
+                child: _isLoading
+                    ? const BrandLoadingList(count: 3, height: 140)
+                    : ListView(
+                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
+                        children: [
+                          _buildProfileHeader(),
+                          const SizedBox(height: 12),
+                          _buildContactSection(),
+                          const SizedBox(height: 12),
+                          _buildAppSettings(),
+                        ]
+                            .animate(interval: 60.ms)
+                            .fadeIn(duration: 250.ms)
+                            .slideY(begin: 0.04, end: 0),
+                      ),
+              ),
+            ],
           ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.primary,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildProfileHeader() {
+    final String initial = _nameArabic.trim().isNotEmpty ? _nameArabic.trim().characters.first : '؟';
+    final bool isCustomer = !UserSession.instance.canStockCount;
+    return BrandCard(
+      padding: const EdgeInsets.fromLTRB(16, 20, 16, 16),
+      child: Column(
+        children: [
+          Container(
+            width: 64,
+            height: 64,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(color: BrandColors.crimson08, borderRadius: BorderRadius.circular(22)),
+            child: Text(initial,
+                style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: BrandColors.crimson)),
+          ),
+          const SizedBox(height: 10),
+          Text(_nameArabic,
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: BrandColors.ink)),
+          if (_customerCode.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            GestureDetector(
+              onTap: () => _copy(_customerCode),
+              child: BrandChip('كود العميل: $_customerCode', tone: BrandTone.grey, icon: Icons.copy_rounded),
             ),
-            onPressed: () => Navigator.pop(context, true),
-            child: Text('تسجيل الخروج', style: GoogleFonts.cairo(color: Colors.white)),
+          ],
+          if (isCustomer) ...[
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                Expanded(child: _statBox('الرصيد', '${brandMoney(_balance)} ج.م')),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _statBox(
+                    'التقييم',
+                    _evaluation.isNotEmpty ? _evaluation : 'غير محدد',
+                    trailing: _evaluation.isNotEmpty
+                        ? const Icon(Icons.star_rounded, size: 16, color: BrandColors.gold)
+                        : null,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _statBox(String label, String value, {Widget? trailing}) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(color: BrandColors.background, borderRadius: BorderRadius.circular(14)),
+      child: Column(
+        children: [
+          Text(label, style: TextStyle(fontSize: 11, color: BrandColors.ink60)),
+          const SizedBox(height: 2),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Flexible(
+                child: Text(value,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: BrandColors.ink)),
+              ),
+              if (trailing != null) ...[const SizedBox(width: 4), trailing],
+            ],
           ),
         ],
       ),
+    );
+  }
+
+  void _copy(String value) {
+    Clipboard.setData(ClipboardData(text: value));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('تم النسخ: $value'),
+        duration: const Duration(seconds: 2),
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: BrandColors.ink,
+      ),
+    );
+  }
+
+  Widget _divider() => Divider(height: 1, thickness: 1, color: BrandColors.line);
+
+  Widget _buildContactSection() {
+    final bool isCustomer = !UserSession.instance.canStockCount;
+    final String address = [_governorate, _city].where((s) => s.trim().isNotEmpty).join(' · ');
+    return BrandCard(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+      child: Column(
+        children: [
+          _buildInfoRow(
+            Icons.phone_iphone_rounded,
+            'رقم الهاتف',
+            _phone,
+            ltr: true,
+            trailing: _phone.isEmpty
+                ? null
+                : GestureDetector(
+                    onTap: () => _copy(_phone),
+                    child: Icon(Icons.copy_rounded, size: 18, color: BrandColors.ink40),
+                  ),
+          ),
+          _divider(),
+          _buildInfoRow(Icons.email_outlined, 'البريد الإلكتروني', _email.isNotEmpty ? _email : 'غير محدد'),
+          if (isCustomer) ...[
+            _divider(),
+            _buildInfoRow(
+              Icons.location_on_outlined,
+              'العنوان',
+              address.isNotEmpty ? address : 'غير محدد',
+              sub: _fullAddress.isNotEmpty ? _fullAddress : null,
+              onTap: _showEditLocationModal,
+              trailing: const BrandChip('تعديل', tone: BrandTone.crimson),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAppSettings() {
+    return AnimatedBuilder(
+      animation: FontSizeProvider.instance,
+      builder: (context, _) {
+        final currentScale = FontSizeProvider.instance.scale;
+        return BrandCard(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                child: Row(
+                  children: [
+                    const BrandIconBox(Icons.format_size_rounded, tone: BrandTone.grey, size: 36),
+                    const SizedBox(width: 12),
+                    const Expanded(
+                      child: Text('حجم الخط',
+                          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: BrandColors.ink)),
+                    ),
+                    for (final preset in FontSizeProvider.presets) ...[
+                      const SizedBox(width: 6),
+                      _fontChip(preset.value, (currentScale - preset.value).abs() < 0.01),
+                    ],
+                  ],
+                ),
+              ),
+              _divider(),
+              _actionRow(Icons.logout_rounded, 'تسجيل الخروج', _logout, tone: BrandTone.grey),
+              _divider(),
+              _actionRow(Icons.delete_outline_rounded, 'حذف حسابي', _deleteAccount, danger: true),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _fontChip(double scale, bool selected) {
+    final double size = scale < 0.95 ? 12 : (scale > 1.05 ? 17 : 14);
+    return GestureDetector(
+      onTap: () => FontSizeProvider.instance.setScale(scale),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        width: 34,
+        height: 34,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: selected ? BrandColors.crimson : BrandColors.background,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        // Fixed size so the chip itself does not grow with the chosen scale.
+        child: MediaQuery(
+          data: MediaQuery.of(context).copyWith(textScaler: TextScaler.noScaling),
+          child: Text('أ',
+              style: TextStyle(
+                  fontSize: size, fontWeight: FontWeight.w800, color: selected ? Colors.white : BrandColors.ink60)),
+        ),
+      ),
+    );
+  }
+
+  Widget _actionRow(IconData icon, String label, VoidCallback onTap, {BrandTone tone = BrandTone.crimson, bool danger = false}) {
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Row(
+          children: [
+            BrandIconBox(icon, tone: danger ? BrandTone.crimson : tone, size: 36),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(label,
+                  style: TextStyle(
+                      fontSize: 14, fontWeight: FontWeight.w700, color: danger ? BrandColors.crimson : BrandColors.ink)),
+            ),
+            Icon(Icons.chevron_left_rounded, color: BrandColors.ink40),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildInfoRow(
+    IconData icon,
+    String label,
+    String value, {
+    String? sub,
+    bool ltr = false,
+    Widget? trailing,
+    VoidCallback? onTap,
+  }) {
+    final row = Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Row(
+        children: [
+          BrandIconBox(icon, size: 36),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label, style: TextStyle(fontSize: 11, color: BrandColors.ink60)),
+                Text(value,
+                    textDirection: ltr ? TextDirection.ltr : null,
+                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: BrandColors.ink)),
+                if (sub != null)
+                  Text(sub,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12, color: BrandColors.ink60, height: 1.4)),
+              ],
+            ),
+          ),
+          if (trailing != null) ...[const SizedBox(width: 8), trailing],
+        ],
+      ),
+    );
+    if (onTap == null) return row;
+    return GestureDetector(onTap: onTap, behavior: HitTestBehavior.opaque, child: row);
+  }
+
+  Future<bool?> _confirmSheet({
+    required IconData icon,
+    required String title,
+    required String message,
+    required String confirmText,
+  }) {
+    return showModalBottomSheet<bool>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (context) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: Container(
+          padding: EdgeInsets.fromLTRB(20, 12, 20, 20 + MediaQuery.of(context).padding.bottom),
+          decoration: const BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 44,
+                height: 5,
+                decoration: BoxDecoration(color: BrandColors.ink.withOpacity(0.12), borderRadius: BorderRadius.circular(10)),
+              ),
+              const SizedBox(height: 20),
+              BrandIconBox(icon, size: 56),
+              const SizedBox(height: 12),
+              Text(title, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: BrandColors.ink)),
+              const SizedBox(height: 6),
+              Text(message,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 13, color: BrandColors.ink60, height: 1.6)),
+              const SizedBox(height: 20),
+              Row(
+                children: [
+                  Expanded(child: BrandButton('إلغاء', secondary: true, onTap: () => Navigator.pop(context, false))),
+                  const SizedBox(width: 10),
+                  Expanded(child: BrandButton(confirmText, onTap: () => Navigator.pop(context, true))),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _logout() async {
+    final confirm = await _confirmSheet(
+      icon: Icons.logout_rounded,
+      title: 'تسجيل الخروج',
+      message: 'هل أنت متأكد من تسجيل الخروج؟',
+      confirmText: 'تسجيل الخروج',
     );
 
     if (confirm == true) {
@@ -104,493 +415,12 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    if (_isLoading) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
-    }
-
-    return Scaffold(
-      backgroundColor: AppColors.background,
-      body: SafeArea(
-        child: Directionality(
-          textDirection: TextDirection.rtl,
-          child: Column(
-            children: [
-              // Custom AppBar
-              _buildAppBar(),
-              // Content
-              Expanded(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 30),
-                  child: Column(
-                    children: [
-                      _buildProfileHeader(),
-                      const SizedBox(height: 24),
-                      _buildContactSection(),
-                      const SizedBox(height: 16),
-                      _buildAppSettings(),
-                      if (!UserSession.instance.canStockCount) ...[
-                        const SizedBox(height: 16),
-                        _buildLocationSection(),
-                      ],
-                      const SizedBox(height: 24),
-                      _buildActionButtons(),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildAppBar() {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
-      child: Row(
-        children: [
-          GestureDetector(
-            onTap: () => Navigator.pop(context),
-            child: Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(12),
-                boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 8, offset: const Offset(0, 2))],
-              ),
-              child: const Icon(Icons.arrow_forward_ios, color: AppColors.textDark, size: 18),
-            ),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Text('الملف الشخصي', style: GoogleFonts.cairo(fontSize: 22, fontWeight: FontWeight.bold, color: AppColors.textDark)),
-          ),
-        ],
-      ).animate().fadeIn(duration: 300.ms),
-    );
-  }
-
-  Widget _buildProfileHeader() {
-    return Column(
-      children: [
-        const SizedBox(height: 16),
-        // Avatar with gradient ring
-        Container(
-          padding: const EdgeInsets.all(4),
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            gradient: AppColors.primaryGradient,
-            boxShadow: [BoxShadow(color: AppColors.primary.withOpacity(0.3), blurRadius: 20, offset: const Offset(0, 8))],
-          ),
-          child: CircleAvatar(
-            radius: 42,
-            backgroundColor: Colors.white,
-            child: CircleAvatar(
-              radius: 38,
-              backgroundColor: AppColors.primary.withOpacity(0.1),
-              backgroundImage: const AssetImage('assets/images/avatar.jpg'),
-            ),
-          ),
-        ).animate().fadeIn(delay: 100.ms).scale(begin: const Offset(0.8, 0.8), curve: Curves.easeOutBack),
-        const SizedBox(height: 16),
-        Text(
-          _nameArabic,
-          style: GoogleFonts.cairo(fontSize: 22, fontWeight: FontWeight.bold, color: AppColors.textDark),
-        ).animate().fadeIn(delay: 200.ms),
-        const SizedBox(height: 8),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              colors: [AppColors.primary.withOpacity(0.08), AppColors.primary.withOpacity(0.04)],
-            ),
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: AppColors.primary.withOpacity(0.15)),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.badge_outlined, color: AppColors.primary, size: 14),
-              const SizedBox(width: 6),
-              Text(
-                'كود العميل: $_customerCode',
-                style: GoogleFonts.cairo(color: AppColors.primary, fontWeight: FontWeight.bold, fontSize: 12),
-              ),
-            ],
-          ),
-        ).animate().fadeIn(delay: 300.ms),
-      ],
-    );
-  }
-
-  Widget _buildContactSection() {
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(20),
-        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.03), blurRadius: 15, offset: const Offset(0, 5))],
-      ),
-      child: Column(
-        children: [
-          Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  gradient: AppColors.primaryGradient,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: const Icon(Icons.person_outline, color: Colors.white, size: 18),
-              ),
-              const SizedBox(width: 10),
-              Text('معلومات الاتصال', style: GoogleFonts.cairo(fontWeight: FontWeight.bold, fontSize: 16, color: AppColors.textDark)),
-            ],
-          ),
-          const SizedBox(height: 18),
-          _buildInfoRow(Icons.phone_iphone, 'رقم الهاتف', _phone, isCopyable: true),
-          Divider(height: 28, color: Colors.grey.shade100),
-          _buildInfoRow(Icons.email_outlined, 'البريد الإلكتروني', _email),
-        ],
-      ),
-    ).animate().fadeIn(delay: 400.ms).slideY(begin: 0.05, end: 0);
-  }
-
-  Widget _buildLocationSection() {
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(20),
-        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.03), blurRadius: 15, offset: const Offset(0, 5))],
-      ),
-      child: Column(
-        children: [
-          Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(colors: [Color(0xFFE17055), Color(0xFFFAB1A0)]),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: const Icon(Icons.location_on_outlined, color: Colors.white, size: 18),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text('معلومات الموقع', style: GoogleFonts.cairo(fontWeight: FontWeight.bold, fontSize: 16, color: AppColors.textDark)),
-              ),
-              TextButton.icon(
-                onPressed: _showEditLocationModal,
-                icon: const Icon(Icons.edit_location_alt_outlined, size: 18, color: AppColors.primary),
-                label: Text('تعديل الموقع', style: GoogleFonts.cairo(color: AppColors.primary, fontWeight: FontWeight.bold, fontSize: 13)),
-              ),
-            ],
-          ),
-          const SizedBox(height: 18),
-          _buildInfoRow(Icons.location_city, 'المحافظة', _governorate.isNotEmpty ? _governorate : 'غير محدد'),
-          Divider(height: 28, color: Colors.grey.shade100),
-          _buildInfoRow(Icons.map_outlined, 'المنطقة', _city.isNotEmpty ? _city : 'غير محدد'),
-          Divider(height: 28, color: Colors.grey.shade100),
-          _buildInfoRow(Icons.home_outlined, 'العنوان بالكامل', _fullAddress.isNotEmpty ? _fullAddress : 'غير محدد'),
-          Divider(height: 28, color: Colors.grey.shade100),
-          _buildInfoRow(Icons.account_balance_wallet_outlined, 'الرصيد', formatMoney(_balance)),
-          Divider(height: 28, color: Colors.grey.shade100),
-          _buildInfoRow(Icons.star_outline, 'التقييم', _evaluation.isNotEmpty ? _evaluation : 'غير محدد'),
-        ],
-      ),
-    ).animate().fadeIn(delay: 500.ms).slideY(begin: 0.05, end: 0);
-  }
-
-  Widget _buildAppSettings() {
-    return AnimatedBuilder(
-      animation: FontSizeProvider.instance,
-      builder: (context, _) {
-        final currentScale = FontSizeProvider.instance.scale;
-        return Container(
-          padding: const EdgeInsets.all(20),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(20),
-            boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.03), blurRadius: 15, offset: const Offset(0, 5))],
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      gradient: const LinearGradient(colors: [Color(0xFF6C5CE7), Color(0xFFA29BFE)]),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: const Icon(Icons.settings_outlined, color: Colors.white, size: 18),
-                  ),
-                  const SizedBox(width: 10),
-                  Text('إعدادات التطبيق', style: GoogleFonts.cairo(fontWeight: FontWeight.bold, fontSize: 16, color: AppColors.textDark)),
-                ],
-              ),
-              const SizedBox(height: 20),
-              // Font Size Label
-              Row(
-                children: [
-                  const Icon(Icons.format_size_rounded, color: AppColors.primary, size: 18),
-                  const SizedBox(width: 8),
-                  Text('حجم الخط', style: GoogleFonts.cairo(fontWeight: FontWeight.w600, fontSize: 14, color: AppColors.textDark)),
-                  const Spacer(),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: AppColors.primary.withOpacity(0.08),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Text(
-                      FontSizeProvider.presets.firstWhere((p) => p.value == currentScale, orElse: () => FontSizeProvider.presets[1]).label,
-                      style: GoogleFonts.cairo(color: AppColors.primary, fontWeight: FontWeight.bold, fontSize: 11),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              // Preset buttons row
-              Row(
-                children: FontSizeProvider.presets.map((preset) {
-                  final isSelected = (currentScale - preset.value).abs() < 0.01;
-                  return Expanded(
-                    child: GestureDetector(
-                      onTap: () => FontSizeProvider.instance.setScale(preset.value),
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 200),
-                        margin: const EdgeInsets.symmetric(horizontal: 4),
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        decoration: BoxDecoration(
-                          gradient: isSelected ? AppColors.primaryGradient : null,
-                          color: isSelected ? null : const Color(0xFFF5F6FA),
-                          borderRadius: BorderRadius.circular(12),
-                          border: isSelected ? null : Border.all(color: Colors.grey.shade200),
-                          boxShadow: isSelected ? [
-                            BoxShadow(color: AppColors.primary.withOpacity(0.25), blurRadius: 8, offset: const Offset(0, 3)),
-                          ] : [],
-                        ),
-                        child: Column(
-                          children: [
-                            Text(
-                              'أ',
-                              style: GoogleFonts.cairo(
-                                fontSize: preset.value == 0.82 ? 14 : preset.value == 1.0 ? 18 : 22,
-                                fontWeight: FontWeight.bold,
-                                color: isSelected ? Colors.white : AppColors.textDark,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              preset.label,
-                              style: GoogleFonts.cairo(
-                                fontSize: 10,
-                                color: isSelected ? Colors.white70 : AppColors.textLight,
-                                fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  );
-                }).toList(),
-              ),
-              const SizedBox(height: 12),
-              // Preview text
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF9F9F9),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: Colors.grey.shade100),
-                ),
-                child: Text(
-                  'مثال: كوتشي ميشلان 205/55R16 — السعر 450 ج.م',
-                  style: GoogleFonts.cairo(fontSize: 13, color: AppColors.textMedium),
-                  textAlign: TextAlign.center,
-                ),
-              ),
-            ],
-          ),
-        ).animate().fadeIn(delay: 450.ms).slideY(begin: 0.05, end: 0);
-      },
-    );
-  }
-
-  Widget _buildInfoRow(IconData icon, String label, String value, {bool isCopyable = false}) {
-    return Row(
-      children: [
-        Container(
-          padding: const EdgeInsets.all(8),
-          decoration: BoxDecoration(
-            color: AppColors.primary.withOpacity(0.06),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Icon(icon, color: AppColors.primary, size: 18),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(label, style: GoogleFonts.cairo(color: AppColors.textLight, fontSize: 11)),
-              Text(value, style: GoogleFonts.cairo(fontWeight: FontWeight.bold, fontSize: 14, color: AppColors.textDark)),
-            ],
-          ),
-        ),
-        if (isCopyable)
-          GestureDetector(
-            onTap: () {
-              Clipboard.setData(ClipboardData(text: value));
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text('تم النسخ: $value', style: GoogleFonts.cairo()),
-                  duration: const Duration(seconds: 2),
-                  backgroundColor: Colors.green,
-                ),
-              );
-            },
-            child: Container(
-              padding: const EdgeInsets.all(6),
-              decoration: BoxDecoration(
-                color: Colors.grey.shade50,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Icon(Icons.copy, color: Colors.grey.shade400, size: 16),
-            ),
-          ),
-      ],
-    );
-  }
-
-  Widget _buildActionButtons() {
-    return Column(
-      children: [
-        // Logout Button
-        Container(
-          width: double.infinity,
-          height: 52,
-          decoration: BoxDecoration(
-            gradient: AppColors.primaryGradient,
-            borderRadius: BorderRadius.circular(14),
-            boxShadow: [BoxShadow(color: AppColors.primary.withOpacity(0.3), blurRadius: 12, offset: const Offset(0, 5))],
-          ),
-          child: Material(
-            color: Colors.transparent,
-            child: InkWell(
-              borderRadius: BorderRadius.circular(14),
-              onTap: _logout,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const Icon(Icons.logout, color: Colors.white, size: 18),
-                  const SizedBox(width: 8),
-                  Text('تسجيل الخروج', style: GoogleFonts.cairo(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15)),
-                ],
-              ),
-            ),
-          ),
-        ),
-
-        const SizedBox(height: 12),
-
-        // Delete Account Button
-        Container(
-          width: double.infinity,
-          height: 52,
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: Colors.red.shade300, width: 1.5),
-            boxShadow: [BoxShadow(color: Colors.red.withOpacity(0.08), blurRadius: 10, offset: const Offset(0, 4))],
-          ),
-          child: Material(
-            color: Colors.transparent,
-            child: InkWell(
-              borderRadius: BorderRadius.circular(14),
-              onTap: _deleteAccount,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.delete_forever_rounded, color: Colors.red.shade400, size: 20),
-                  const SizedBox(width: 8),
-                  Text('حذف حسابي', style: GoogleFonts.cairo(color: Colors.red.shade400, fontWeight: FontWeight.bold, fontSize: 15)),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ],
-    ).animate().fadeIn(delay: 600.ms);
-  }
-
   Future<void> _deleteAccount() async {
-    final confirm = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        icon: Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: Colors.red.shade50,
-            shape: BoxShape.circle,
-          ),
-          child: Icon(Icons.delete_forever_rounded, color: Colors.red.shade400, size: 32),
-        ),
-        title: Text(
-          'حذف الحساب',
-          style: GoogleFonts.cairo(fontWeight: FontWeight.bold, fontSize: 18, color: Colors.red.shade600),
-          textAlign: TextAlign.center,
-        ),
-        content: Text(
-          'سيتم حذف جميع معلوماتك من على التطبيق',
-          style: GoogleFonts.cairo(fontSize: 15, color: Colors.grey.shade700, height: 1.5),
-          textAlign: TextAlign.center,
-        ),
-        actionsAlignment: MainAxisAlignment.center,
-        actionsPadding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-        actions: [
-          SizedBox(
-            width: double.infinity,
-            child: Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton(
-                    style: OutlinedButton.styleFrom(
-                      side: BorderSide(color: Colors.grey.shade300),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                    ),
-                    onPressed: () => Navigator.pop(context, false),
-                    child: Text('إلغاء', style: GoogleFonts.cairo(color: Colors.grey.shade600, fontWeight: FontWeight.bold)),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: ElevatedButton(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.red.shade400,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      elevation: 0,
-                    ),
-                    onPressed: () => Navigator.pop(context, true),
-                    child: Text('حذف', style: GoogleFonts.cairo(color: Colors.white, fontWeight: FontWeight.bold)),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
+    final confirm = await _confirmSheet(
+      icon: Icons.delete_forever_rounded,
+      title: 'حذف الحساب',
+      message: 'سيتم حذف جميع معلوماتك من على التطبيق',
+      confirmText: 'حذف',
     );
 
     if (confirm == true) {
@@ -804,15 +634,15 @@ class _EditLocationScreenState extends State<EditLocationScreen> {
       Navigator.pop(context);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(result['message'] ?? 'تم التحديث بنجاح', style: GoogleFonts.cairo()),
-          backgroundColor: Colors.green,
+          content: Text(result['message'] ?? 'تم التحديث بنجاح'),
+          backgroundColor: BrandColors.ink,
         ),
       );
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(result['message'] ?? 'فشل التحديث', style: GoogleFonts.cairo()),
-          backgroundColor: AppColors.error,
+          content: Text(result['message'] ?? 'فشل التحديث'),
+          backgroundColor: BrandColors.crimson,
         ),
       );
     }
@@ -820,136 +650,163 @@ class _EditLocationScreenState extends State<EditLocationScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: Text('تعديل الموقع', style: GoogleFonts.cairo(fontWeight: FontWeight.bold, color: AppColors.textDark, fontSize: 18)),
-        backgroundColor: Colors.white,
-        elevation: 0,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios, color: AppColors.textDark, size: 20),
-          onPressed: () => Navigator.pop(context),
-        ),
-      ),
-      backgroundColor: AppColors.background,
-      body: Directionality(
-        textDirection: TextDirection.rtl,
-        child: Column(
+    final String place = [_govController.text, _cityController.text].where((s) => s.trim().isNotEmpty).join(' · ');
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Scaffold(
+        backgroundColor: BrandColors.background,
+        body: Column(
           children: [
-            // Map Section
+            // Map with fixed center pin and floating search bar
             Expanded(
-              flex: 5,
               child: Stack(
                 alignment: Alignment.center,
                 children: [
-                   GoogleMap(
-                      onMapCreated: _onMapCreated,
-                      initialCameraPosition: CameraPosition(target: _selectedLocation, zoom: 12),
-                      onCameraMove: (position) {
-                        _selectedLocation = position.target;
-                        final link = 'https://maps.google.com/?q=${_selectedLocation.latitude},${_selectedLocation.longitude}';
-                        if (_linkController.text != link) {
-                          _linkController.text = link;
-                        }
-                      },
-                      onCameraIdle: _onCameraIdle,
-                      myLocationEnabled: true,
-                      myLocationButtonEnabled: true,
-                      compassEnabled: false,
-                      zoomControlsEnabled: false,
-                   ),
-                   // Fixed marker in center
-                   const Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
+                  GoogleMap(
+                    onMapCreated: _onMapCreated,
+                    initialCameraPosition: CameraPosition(target: _selectedLocation, zoom: 12),
+                    onCameraMove: (position) {
+                      _selectedLocation = position.target;
+                      final link = 'https://maps.google.com/?q=${_selectedLocation.latitude},${_selectedLocation.longitude}';
+                      if (_linkController.text != link) {
+                        _linkController.text = link;
+                      }
+                    },
+                    onCameraIdle: _onCameraIdle,
+                    myLocationEnabled: true,
+                    myLocationButtonEnabled: true,
+                    compassEnabled: false,
+                    zoomControlsEnabled: false,
+                    padding: const EdgeInsets.only(top: 80),
+                  ),
+                  IgnorePointer(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.location_on, size: 45, color: AppColors.primary),
-                        SizedBox(height: 25), // Adjust to center pinpoint correctly
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          decoration: BoxDecoration(color: BrandColors.ink, borderRadius: BorderRadius.circular(8)),
+                          child: const Text('موقع التوصيل',
+                              style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w700)),
+                        ),
+                        const SizedBox(height: 4),
+                        const Icon(Icons.location_on_rounded, size: 44, color: BrandColors.crimson),
+                        const SizedBox(height: 70), // keep the pin tip on the map center
                       ],
-                   ),
-                   // Search Bar Overlay
-                   Positioned(
-                      top: 15,
-                      left: 15,
-                      right: 15,
-                      child: Container(
-                         decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(15),
-                            boxShadow: [BoxShadow(color: Colors.black12, blurRadius: 10)],
-                         ),
-                         child: TextField(
-                            controller: _searchController,
-                            textInputAction: TextInputAction.search,
-                            onSubmitted: _searchLocation,
-                            decoration: InputDecoration(
-                               hintText: 'ابحث عن مكان...',
-                               hintStyle: GoogleFonts.cairo(color: Colors.grey),
-                               border: InputBorder.none,
-                               prefixIcon: const Icon(Icons.search, color: AppColors.primary),
-                               suffixIcon: IconButton(
-                                  icon: const Icon(Icons.clear, color: Colors.grey),
-                                  onPressed: () {
-                                     _searchController.clear();
-                                  },
-                               ),
+                    ),
+                  ),
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    child: SafeArea(
+                      bottom: false,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                        child: Row(
+                          children: [
+                            BrandTile(
+                              onTap: () => Navigator.pop(context),
+                              child: const Icon(Icons.arrow_forward_ios_rounded, size: 18, color: BrandColors.ink),
                             ),
-                         ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Container(
+                                height: 44,
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(14),
+                                  boxShadow: BrandColors.softShadow,
+                                ),
+                                child: TextField(
+                                  controller: _searchController,
+                                  textInputAction: TextInputAction.search,
+                                  onSubmitted: _searchLocation,
+                                  style: const TextStyle(fontSize: 14, color: BrandColors.ink),
+                                  decoration: InputDecoration(
+                                    hintText: 'ابحث عن مكان',
+                                    hintStyle: TextStyle(color: BrandColors.ink40, fontSize: 14),
+                                    border: InputBorder.none,
+                                    contentPadding: const EdgeInsets.symmetric(vertical: 12),
+                                    prefixIcon: const Icon(Icons.search_rounded, color: BrandColors.crimson, size: 20),
+                                    suffixIcon: IconButton(
+                                      icon: Icon(Icons.close_rounded, color: BrandColors.ink40, size: 18),
+                                      onPressed: () => _searchController.clear(),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                   ),
+                    ),
+                  ),
                 ],
               ),
             ),
-            
-            // Form Section
-            Expanded(
-              flex: 4,
-              child: Container(
-                 width: double.infinity,
-                 padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
-                 decoration: const BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.vertical(top: Radius.circular(30)),
-                    boxShadow: [BoxShadow(color: Colors.black12, blurRadius: 10, offset: Offset(0, -5))],
-                 ),
-                 child: SingleChildScrollView(
-                    child: Column(
-                       crossAxisAlignment: CrossAxisAlignment.start,
-                       children: [
-                          Row(
-                            children: [
-                              const Icon(Icons.my_location, color: AppColors.primary),
-                              const SizedBox(width: 8),
-                              Expanded(child: Text('اسحب الخريطة أو اضغط على زر نقطة الموقع لتحديد موقعك الحالي، أو استخدم البحث.', style: GoogleFonts.cairo(fontSize: 12, color: Colors.grey.shade600, height: 1.3))),
-                            ],
-                          ),
-                          const SizedBox(height: 16),
-                          Row(
-                            children: [
-                              Expanded(child: _buildTextField('المحافظة', _govController)),
-                              const SizedBox(width: 12),
-                              Expanded(child: _buildTextField('المنطقة', _cityController)),
-                            ],
-                          ),
-                          const SizedBox(height: 16),
-                          _buildTextField('العنوان بالكامل', _addrController, maxLines: 2),
-                          const SizedBox(height: 20),
-                          SizedBox(
-                            width: double.infinity,
-                            height: 52,
-                            child: ElevatedButton(
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: AppColors.primary,
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                              ),
-                              onPressed: _isLoading ? null : _updateLocation,
-                              child: _isLoading 
-                                ? const CircularProgressIndicator(color: Colors.white)
-                                : Text('تحديث الموقع', style: GoogleFonts.cairo(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)),
+
+            // Address panel
+            BrandBottomPanel(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.5),
+                child: SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Center(
+                        child: Container(
+                          width: 40,
+                          height: 4,
+                          decoration: BoxDecoration(color: BrandColors.ink.withOpacity(0.12), borderRadius: BorderRadius.circular(4)),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      Row(
+                        children: [
+                          const BrandIconBox(Icons.location_on_outlined, size: 40),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  _addrController.text.isNotEmpty ? _addrController.text : 'حرّك الخريطة لتحديد الموقع',
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: BrandColors.ink),
+                                ),
+                                if (place.isNotEmpty)
+                                  Text(place, style: TextStyle(fontSize: 12, color: BrandColors.ink60)),
+                              ],
                             ),
                           ),
-                          const SizedBox(height: 10),
-                       ],
-                    ),
-                 ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Text('اسحب الخريطة لتحديد موقعك بدقة، أو اضغط زر الموقع الحالي.',
+                          style: TextStyle(fontSize: 12, color: BrandColors.ink60, height: 1.6)),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(child: _buildTextField('المحافظة', _govController)),
+                          const SizedBox(width: 10),
+                          Expanded(child: _buildTextField('المنطقة', _cityController)),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      _buildTextField('العنوان بالكامل', _addrController, maxLines: 2),
+                      const SizedBox(height: 14),
+                      BrandButton(
+                        'تأكيد الموقع',
+                        icon: Icons.check_rounded,
+                        loading: _isLoading,
+                        onTap: _updateLocation,
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
           ],
@@ -959,35 +816,31 @@ class _EditLocationScreenState extends State<EditLocationScreen> {
   }
 
   Widget _buildTextField(String label, TextEditingController controller, {int maxLines = 1}) {
+    OutlineInputBorder border(Color c) => OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: c, width: 1.2),
+        );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: GoogleFonts.cairo(fontWeight: FontWeight.bold, fontSize: 13, color: AppColors.textDark)),
-        const SizedBox(height: 8),
+        Text(label, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: BrandColors.ink80)),
+        const SizedBox(height: 6),
         TextFormField(
           controller: controller,
           maxLines: maxLines,
-          style: GoogleFonts.cairo(fontSize: 14),
+          onChanged: (_) => setState(() {}),
+          style: const TextStyle(fontSize: 14, color: BrandColors.ink),
           decoration: InputDecoration(
+            isDense: true,
             filled: true,
-            fillColor: Colors.grey.shade50,
-            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: BorderSide(color: Colors.grey.shade200),
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: BorderSide(color: Colors.grey.shade200),
-            ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: const BorderSide(color: AppColors.primary),
-            ),
+            fillColor: BrandColors.background,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            border: border(Colors.transparent),
+            enabledBorder: border(Colors.transparent),
+            focusedBorder: border(BrandColors.crimson),
           ),
         ),
       ],
     );
   }
 }
-

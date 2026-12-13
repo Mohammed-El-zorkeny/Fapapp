@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'cart_sync_service.dart';
 
 class StorageService {
   static const String _tokenKey = 'auth_token';
@@ -53,6 +54,8 @@ class StorageService {
 
   // Clear all data (Logout)
   Future<void> clearAll() async {
+    // Logout: stop saving the cart and empty it locally (the server copy is kept)
+    CartSyncService.instance.stop();
     final prefs = await SharedPreferences.getInstance();
     await prefs.clear();
   }
