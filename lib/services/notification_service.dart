@@ -35,6 +35,22 @@ class NotificationService {
   );
 
   Future<void> initialize() async {
+    // 0. Notification taps. Listened to before any await: with the iOS scene life cycle the tap that
+    // opened a closed app arrives here (not in getInitialMessage), possibly before the first screen.
+    FirebaseMessaging.onMessageOpenedApp.listen((RemoteMessage message) async {
+      if (navigatorKey.currentState == null) {
+        for (int i = 0; i < 40 && navigatorKey.currentState == null; i++) {
+          await Future.delayed(const Duration(milliseconds: 250));
+        }
+        await Future.delayed(const Duration(seconds: 1));
+      }
+      if (_isForceLogout(message)) {
+        _handleForceLogout();
+        return;
+      }
+      _openFromMessage(message);
+    });
+
     // 1. Request Permission
     await _fcm.requestPermission(alert: true, badge: true, sound: true);
 
@@ -106,16 +122,7 @@ class NotificationService {
       }
     });
 
-    // 6. Handle background/terminated state click
-    FirebaseMessaging.onMessageOpenedApp.listen((RemoteMessage message) {
-      if (_isForceLogout(message)) {
-        _handleForceLogout();
-        return;
-      }
-      _openFromMessage(message);
-    });
-
-    // 7. Handle app opened from terminated state via notification
+    // 6. Handle app opened from terminated state via notification
     RemoteMessage? initialMessage = await _fcm.getInitialMessage();
     if (initialMessage != null) {
       if (_isForceLogout(initialMessage)) {
